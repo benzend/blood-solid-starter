@@ -1,0 +1,31 @@
+namespace server
+
+/// The body of every API error, as the frontend expects it.
+@derive(std.Json, Eq, Show)
+pub struct ApiError {
+    pub message: str,
+}
+
+/// A JSON error answer: `{"message": "..."}`.
+pub fn api_error(status: u16, message: str) -> http.Response {
+    http.Response.json(status, ApiError { message: message.clone() })
+}
+
+priv const HEALTH: u32 = 1
+
+/// The JSON API. Everything here lives under `/api`.
+pub layer Api: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/api/health", HEALTH)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.match_status == 405 {
+            return api_error(405, "Method not allowed.").with_header("Allow", req.allow)
+        }
+        match req.route_id() {
+            HEALTH => http.Response.text(200, "ok"),
+            _ => api_error(404, "Not found."),
+        }
+    }
+}

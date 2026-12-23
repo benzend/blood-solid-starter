@@ -1,0 +1,48 @@
+namespace server
+
+/// Starts the server and runs it until Ctrl-C or a container stop, then lets open requests finish.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            run()?
+            0
+        } catch {
+            BadConfig { message } => {
+                std.sys.Stdio.eprintln("bad configuration: $message")
+                1
+            },
+            std.sys.IoError { path, kind, .. } => {
+                std.sys.Stdio.eprintln("server failed: $path: $kind")
+                1
+            },
+            http.RouteConflict.Duplicate { .. } | http.RouteConflict.AmbiguousParam { .. }
+                | http.RouteConflict.AmbiguousAffix { .. } | http.RouteConflict.DuplicateRouteId { .. }
+                | http.RouteConflict.InvalidPattern { .. } | http.RouteConflict.BacktrackLimitExceeded { .. } => {
+                std.sys.Stdio.eprintln("server failed: an API route is invalid or clashes with another")
+                1
+            },
+        }
+    }
+}
+
+priv fn run() needs { std.sys.Host } fails { BadConfig, std.sys.IoError, http.RouteConflict } {
+    let config = Config.from_env()?
+    let site = Site.load(config.static_dir)?
+    let pages = site.len()
+
+    let listener = http.listen_on(config.addr, config.port)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+
+    std.sys.Stdio.eprintln("listening on port ${config.port}, serving $pages static files from ${config.static_dir}")
+    let format = config.log_format
+    provide { Api } {
+        provide { SiteApp(move site) } {
+            provide { Edge(format) } {
+                http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("stopped")
+}

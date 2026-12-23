@@ -1,0 +1,46 @@
+namespace server
+
+/// How request logs are written: `Text` for people, `Json` for log collectors.
+@derive(Copy, Eq, Show)
+pub enum LogFormat {
+    Text
+    Json
+}
+
+/// A setting that stops the server from starting.
+@derive(Eq, Show)
+pub struct BadConfig {
+    pub message: str,
+}
+
+/// Settings read from the environment once, at startup.
+@derive(Eq, Show)
+pub struct Config {
+    pub addr: u32,
+    pub port: u16,
+    pub static_dir: str,
+    pub log_format: LogFormat,
+}
+
+/// `HOST` (`127.0.0.1`, or `0.0.0.0` in a container), `PORT` (3000), `STATIC_DIR` (`../web/dist`)
+/// and `LOG_FORMAT` (`text` or `json`).
+pub fn Config.from_env() -> Config needs { std.sys.Env } fails { BadConfig } {
+    let host = std.sys.Env.var("HOST") ?? "127.0.0.1"
+    let addr = match host {
+        "127.0.0.1" => http.LOOPBACK,
+        "0.0.0.0" => http.ANY_ADDR,
+        _ => fail BadConfig { message: "HOST must be 127.0.0.1 or 0.0.0.0, got $host" },
+    }
+    let port_text = std.sys.Env.var("PORT") ?? "3000"
+    let port = std.num.parse_u64(port_text) ?? 0
+    if port == 0 || port > 65_535 {
+        fail BadConfig { message: "PORT must be 1 to 65535, got $port_text" }
+    }
+    let format_text = std.sys.Env.var("LOG_FORMAT") ?? "text"
+    let log_format: LogFormat = match format_text {
+        "text" => .Text,
+        "json" => .Json,
+        _ => fail BadConfig { message: "LOG_FORMAT must be text or json, got $format_text" },
+    }
+    Config { addr, port: port.to_u16(), static_dir: std.sys.Env.var("STATIC_DIR") ?? "../web/dist", log_format }
+}

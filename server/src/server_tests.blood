@@ -1,0 +1,182 @@
+namespace server
+
+priv const PAGE: str = "<!doctype html><title>Todos</title><div id=root></div>"
+
+/// A page and one script long enough for gzip to shrink.
+priv fn test_site() -> Site {
+    let site = Site.empty()
+    site.add("/index.html", std.bytes.of_str(PAGE))
+    let script = ""
+    for _ in 0..200 { script.push("console.log('hi');") }
+    site.add("/assets/app-1a2b.js", std.bytes.of_str(script))
+    site.add("/logo.png", [1, 2, 3])
+    site
+}
+
+/// Runs one request through the whole stack, as the real server wires it.
+priv fn send(req: http.TestReq) -> http.TestRes needs { std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    provide { Api } {
+        provide { SiteApp(test_site()) } {
+            provide { Edge(LogFormat.Json) } { http.call_req(req) }
+        }
+    }
+}
+
+/// `send`, with a fixed clock and the log thrown away.
+priv fn quiet(req: http.TestReq) -> http.TestRes {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.Stdio.Null } { send(req) }
+}
+
+test "health answers ok" {
+    let res = quiet(http.TestReq.get("/api/health"))
+    assert res.status == 200
+    assert res.body_text()? == "ok"
+}
+
+test "unknown API paths are JSON 404s, not the page" {
+    for path in ["/api", "/api/nope", "/api/health/extra"] {
+        let res = quiet(http.TestReq.get(path))
+        assert res.status == 404
+        assert res.json<ApiError>()?.message == "Not found."
+    }
+}
+
+test "the wrong method on an API path is a JSON 405" {
+    let res = quiet(http.TestReq.delete("/api/health"))
+    assert res.status == 405
+    assert res.json<ApiError>()?.message == "Method not allowed."
+    assert (res.header("Allow") ?? "").contains("GET")
+}
+
+test "the page is served at the root and at client-side routes" {
+    for path in ["/", "/index.html", "/about", "/apiary"] {
+        let res = quiet(http.TestReq.get(path))
+        assert res.status == 200
+        assert res.body_text()? == PAGE
+        assert res.header("Content-Type") == .Some("text/html; charset=utf-8")
+        assert res.header("Cache-Control") == .Some("no-cache")
+    }
+}
+
+test "built assets are cached for good, and a missing one is a 404" {
+    let hit = quiet(http.TestReq.get("/assets/app-1a2b.js"))
+    assert hit.status == 200
+    assert hit.header("Content-Type") == .Some("text/javascript; charset=utf-8")
+    assert (hit.header("Cache-Control") ?? "").contains("immutable")
+    assert quiet(http.TestReq.get("/assets/gone.js")).status == 404
+}
+
+test "binary files keep their bytes" {
+    let res = quiet(http.TestReq.get("/logo.png"))
+    assert res.header("Content-Type") == .Some("image/png")
+    assert res.body == [1, 2, 3]
+}
+
+test "text is gzipped only for clients that accept it" {
+    let plain = quiet(http.TestReq.get("/assets/app-1a2b.js"))
+    assert !plain.has_header("Content-Encoding")
+    assert plain.header("Vary") == .Some("Accept-Encoding")
+
+    let zipped = quiet(http.TestReq.get("/assets/app-1a2b.js").header("Accept-Encoding", "br, gzip"))
+    assert zipped.header("Content-Encoding") == .Some("gzip")
+    assert zipped.body.len() < plain.body.len()
+    assert std.compress.gzip.decompress(zipped.body, 1_000_000)? == plain.body
+
+    let refused = quiet(http.TestReq.get("/assets/app-1a2b.js").header("Accept-Encoding", "gzip;q=0"))
+    assert !refused.has_header("Content-Encoding")
+}
+
+test "HEAD has the headers and no body" {
+    let res = quiet(http.TestReq.head("/"))
+    assert res.status == 200
+    assert res.body.is_empty()
+}
+
+test "posting to a page is refused" {
+    assert quiet(http.TestReq.post("/about")).status == 405
+}
+
+test "every answer has the security headers" {
+    for path in ["/", "/api/health", "/api/nope", "/assets/gone.js"] {
+        let res = quiet(http.TestReq.get(path))
+        assert (res.header("Content-Security-Policy") ?? "").contains("default-src 'self'")
+        assert res.header("X-Content-Type-Options") == .Some("nosniff")
+        assert res.header("X-Frame-Options") == .Some("DENY")
+        assert res.has_header("Referrer-Policy")
+        assert res.has_header("Strict-Transport-Security")
+    }
+}
+
+test "a cross-site change is blocked" {
+    let by_fetch = quiet(http.TestReq.post("/api/health").header("Sec-Fetch-Site", "cross-site"))
+    assert by_fetch.status == 403
+    let sibling = quiet(http.TestReq.post("/api/health").header("Sec-Fetch-Site", "same-site"))
+    assert sibling.status == 403
+    let by_origin = quiet(http.TestReq.post("/api/health").host("app.test").header("Origin", "https://evil.test"))
+    assert by_origin.status == 403
+    let opaque = quiet(http.TestReq.post("/api/health").host("app.test").header("Origin", "null"))
+    assert opaque.status == 403
+}
+
+test "same-site changes, non-browser clients and cross-site reads get through" {
+    // The route only takes GET, so 405 shows the request reached it.
+    assert quiet(http.TestReq.post("/api/health").header("Sec-Fetch-Site", "same-origin")).status == 405
+    assert quiet(http.TestReq.post("/api/health").host("app.test").header("Origin", "https://app.test")).status == 405
+    assert quiet(http.TestReq.post("/api/health")).status == 405
+    assert quiet(http.TestReq.get("/api/health").header("Sec-Fetch-Site", "cross-site")).status == 200
+}
+
+test "a request ID is made, or kept when the caller sends a plain one" {
+    let made = quiet(http.TestReq.get("/api/health"))
+    assert (made.header("X-Request-Id") ?? "").len() == 36
+    let kept = quiet(http.TestReq.get("/api/health").header("X-Request-Id", "abc-123"))
+    assert kept.header("X-Request-Id") == .Some("abc-123")
+    let odd = quiet(http.TestReq.get("/api/health").header("X-Request-Id", "a b\"c"))
+    assert (odd.header("X-Request-Id") ?? "").len() == 36
+}
+
+test "each request logs one line, without its query" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.Stdio.Capture } {
+        let _ = send(http.TestReq.get("/reset?token=secret").header("X-Request-Id", "abc-123"))
+        let log = std.sys.Stdio.CaptureControl.stderr_text()?
+        assert log.lines().len() == 1
+        let line = std.json.decode<LogLine>(log.trim())?
+        assert line.method == "GET"
+        assert line.path == "/reset"
+        assert line.status == 200
+        assert line.request_id == "abc-123"
+        assert !log.contains("secret")
+    }
+}
+
+test "a build folder loads with its subfolders" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("dist/assets")?
+        std.sys.write_text("dist/index.html", PAGE)?
+        std.sys.write_text("dist/assets/app.js", "1")?
+        let site = Site.load("dist")?
+        assert site.len() == 2
+        assert site_answer(site, "/assets/app.js", false).status == 200
+    }
+}
+
+test "a missing build folder is an empty site" {
+    provide { std.sys.MemFs } {
+        let site = Site.load("dist")?
+        assert site.len() == 0
+        assert site_answer(site, "/", false).status == 404
+    }
+}
+
+test "settings have defaults and reject bad values" {
+    provide { std.sys.Env.Test } {
+        let config = Config.from_env()?
+        assert config.port == 3000
+        assert config.addr == http.LOOPBACK
+        assert config.log_format == .Text
+        for bad in ["0", "65536", "abc", ""] {
+            std.sys.Env.TestControl.set("PORT", bad)
+            assert (try Config.from_env()).is_err()
+        }
+    }
+}
