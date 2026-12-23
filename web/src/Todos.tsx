@@ -1,5 +1,4 @@
-import { createSignal, For, onMount, Show } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createSignal, createStore, For, flush, onSettled, Show } from "solid-js";
 import { api } from "./lib/api";
 import { dripInto, splatter } from "./lib/blood";
 import { isLoggedOut, reportError, userMessage } from "./lib/errors";
@@ -54,7 +53,8 @@ export default function Todos(props: {
   const load = async () => {
     setState("loading");
     try {
-      setTodos(await api.listTodos());
+      const saved = await api.listTodos();
+      setTodos(() => saved);
       setState("ready");
     } catch (err) {
       if (isLoggedOut(err)) return props.onExpired();
@@ -62,7 +62,7 @@ export default function Todos(props: {
       reportError(err);
     }
   };
-  onMount(() => {
+  onSettled(() => {
     load();
     if (props.focus) heading.focus();
   });
@@ -75,13 +75,16 @@ export default function Todos(props: {
 
   const add = (event: SubmitEvent) => {
     event.preventDefault();
+    flush(); // So `title()` has what was just typed.
     if (!title().trim()) {
       input.focus();
       return;
     }
     run("new", async () => {
       const todo = await api.createTodo({ title: title() });
-      setTodos(todos.length, todo);
+      setTodos((all) => {
+        all.push(todo);
+      });
       setTitle("");
     });
   };
@@ -90,7 +93,11 @@ export default function Todos(props: {
     await run(todo.id, async () => {
       const updated = await api.updateTodo(todo.id, { done: !todo.done });
       if (updated.done) dripInto(box, mouth, surface);
-      setTodos((t) => t.id === updated.id, "done", updated.done);
+      setTodos((all) => {
+        const row = all.find((t) => t.id === updated.id);
+        if (row) row.done = updated.done;
+      });
+      flush(); // So `todo.done` below is the new value.
     });
     // The browser ticks the box by itself. Put it back if the change was refused.
     box.checked = todo.done;
@@ -101,7 +108,11 @@ export default function Todos(props: {
       await api.deleteTodo(todo.id);
       const at = todos.findIndex((t) => t.id === todo.id);
       splatter(words);
-      setTodos((all) => all.filter((t) => t.id !== todo.id));
+      setTodos((all) => {
+        const index = all.findIndex((t) => t.id === todo.id);
+        if (index !== -1) all.splice(index, 1);
+      });
+      flush(); // So the row is off the page before the focus moves.
       // The focused button is gone, so move to the next todo's, or back to the start.
       const next = list?.querySelectorAll<HTMLElement>(".delete");
       (next?.[Math.min(at, next.length - 1)] ?? input).focus();
@@ -110,7 +121,7 @@ export default function Todos(props: {
   return (
     <main>
       <header>
-        <h1 ref={heading} tabIndex={-1}>
+        <h1 ref={heading} tabindex={-1}>
           {headline()}
         </h1>
         <div class="under">
@@ -148,7 +159,7 @@ export default function Todos(props: {
               onInput={(e) => setTitle(e.currentTarget.value)}
               placeholder="What needs doing?"
               aria-label="New todo"
-              maxLength={200}
+              maxlength={200}
               autocomplete="off"
             />
             <button type="submit" class="paint">
@@ -177,7 +188,7 @@ export default function Todos(props: {
                         onChange={(e) => toggle(todo, e.currentTarget)}
                       />
                       <span class="title">
-                        <span ref={words} classList={{ struck: true, done: todo.done }}>
+                        <span ref={words} class={["struck", { done: todo.done }]}>
                           {todo.title}
                         </span>
                       </span>

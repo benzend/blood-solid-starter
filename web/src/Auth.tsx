@@ -1,4 +1,4 @@
-import { createSignal, onMount, Show } from "solid-js";
+import { createSignal, flush, onSettled, Show } from "solid-js";
 import { api } from "./lib/api";
 import { reportError, userMessage } from "./lib/errors";
 import type { User } from "./types";
@@ -15,14 +15,17 @@ export default function Auth(props: {
   const [joining, setJoining] = createSignal(false);
   const [email, setEmail] = createSignal("");
   const [password, setPassword] = createSignal("");
-  const [error, setError] = createSignal(props.notice);
+  const [error, setError] = createSignal(() => props.notice);
   const [busy, setBusy] = createSignal(false);
   let heading!: HTMLHeadingElement;
 
-  onMount(() => props.focus && heading.focus());
+  onSettled(() => {
+    if (props.focus) heading.focus();
+  });
 
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
+    flush(); // A password manager can fill and submit at once, before Solid settles the values.
     if (busy()) return;
     setBusy(true);
     setError(null);
@@ -48,7 +51,7 @@ export default function Auth(props: {
   return (
     <main>
       <header>
-        <h1 ref={heading} tabIndex={-1}>
+        <h1 ref={heading} tabindex={-1}>
           {joining() ? "Sign up" : "Log in"}
         </h1>
       </header>
@@ -65,7 +68,7 @@ export default function Auth(props: {
             id="email"
             type="email"
             required
-            maxLength={254}
+            maxlength={254}
             autocomplete="username"
             value={email()}
             onInput={(e) => setEmail(e.currentTarget.value)}
@@ -75,7 +78,7 @@ export default function Auth(props: {
             id="password"
             type="password"
             required
-            maxLength={128}
+            maxlength={128}
             autocomplete={joining() ? "new-password" : "current-password"}
             aria-describedby={joining() ? "password-hint" : undefined}
             value={password()}
