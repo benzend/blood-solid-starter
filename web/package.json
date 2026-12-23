@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@fontsource-variable/martian-mono": "^5.3.1",
-    "solid-js": "^1.9.17"
+    "solid-js": "^2.0.6"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.2",
