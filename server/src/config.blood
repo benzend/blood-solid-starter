@@ -14,15 +14,15 @@ pub struct BadConfig {
 }
 
 /// Settings read from the environment once, at startup.
-@derive(Eq, Show)
 pub struct Config {
     pub addr: u32,
     pub port: u16,
     pub static_dir: str,
     pub log_format: LogFormat,
+    pub database: sql.pg.PoolConfig,
 }
 
-/// `HOST` (`127.0.0.1`, or `0.0.0.0` in a container), `PORT` (3000), `STATIC_DIR` (`../web/dist`)
+/// `DATABASE_URL` (required), `HOST` (`127.0.0.1`, or `0.0.0.0` in a container), `PORT` (3000), `STATIC_DIR` (`../web/dist`)
 /// and `LOG_FORMAT` (`text` or `json`).
 pub fn Config.from_env() -> Config needs { std.sys.Env } fails { BadConfig } {
     let host = std.sys.Env.var("HOST") ?? "127.0.0.1"
@@ -42,5 +42,21 @@ pub fn Config.from_env() -> Config needs { std.sys.Env } fails { BadConfig } {
         "json" => .Json,
         _ => fail BadConfig { message: "LOG_FORMAT must be text or json, got $format_text" },
     }
-    Config { addr, port: port.to_u16(), static_dir: std.sys.Env.var("STATIC_DIR") ?? "../web/dist", log_format }
+    let .Some(url) = std.sys.Env.var("DATABASE_URL") else {
+        fail BadConfig { message: "DATABASE_URL is not set, such as postgres://user:password@127.0.0.1:5432/app" }
+    }
+    // The URL holds a password, so the message leaves it out.
+    let database = try { pg.Config.from_url(url)? } catch {
+        _ => fail BadConfig { message: "DATABASE_URL is not a valid Postgres URL" },
+    }
+    let pool = sql.pg.PoolConfig.from_pg(database)
+    // Without this check, requests after a Postgres restart fail on the pool's dead connections.
+    pool.test_on_checkout = true
+    Config {
+        addr,
+        port: port.to_u16(),
+        static_dir: std.sys.Env.var("STATIC_DIR") ?? "../web/dist",
+        log_format,
+        database: pool,
+    }
 }

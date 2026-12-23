@@ -11,21 +11,55 @@ pub fn api_error(status: u16, message: str) -> http.Response {
     http.Response.json(status, ApiError { message: message.clone() })
 }
 
+pub fn not_found() -> http.Response { api_error(404, "Not found.") }
+
 priv const HEALTH: u32 = 1
+priv const LIST_TODOS: u32 = 2
+priv const CREATE_TODO: u32 = 3
+priv const UPDATE_TODO: u32 = 4
+priv const DELETE_TODO: u32 = 5
 
 /// The JSON API. Everything here lives under `/api`.
-pub layer Api: http.App {
+///
+/// Give a route that can wait, such as on the database, the `Worker` plan: it then runs on a
+/// worker thread, so a slow query doesn't hold up everyone else.
+pub layer Api(format: LogFormat): http.App needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/api/health", HEALTH)?
+        b.add_with_plan(.Get, "/api/todos", LIST_TODOS, .Worker {})?
+        b.add_with_plan(.Post, "/api/todos", CREATE_TODO, .Worker {})?
+        b.add_with_plan(.Patch, "/api/todos/{id}", UPDATE_TODO, .Worker {})?
+        b.add_with_plan(.Delete, "/api/todos/{id}", DELETE_TODO, .Worker {})?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
         if req.match_status == 405 {
             return api_error(405, "Method not allowed.").with_header("Allow", req.allow)
         }
+        try {
+            answer(req)?
+        } catch {
+            e => {
+                // The log gets the reason. The caller never sees database details.
+                log_error(format, "database error: $e")
+                api_error(500, "Something went wrong.")
+            },
+        }
+    }
+}
+
+priv fn answer(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error } {
+    try {
         match req.route_id() {
             HEALTH => http.Response.text(200, "ok"),
-            _ => api_error(404, "Not found."),
+            LIST_TODOS => list_todos()?,
+            CREATE_TODO => create_todo(req)?,
+            UPDATE_TODO => update_todo(req)?,
+            DELETE_TODO => delete_todo(req)?,
+            _ => not_found(),
         }
+    } catch {
+        http.Answered { answer: refused } => api_error(refused.status, "The request body isn't the JSON this route expects."),
+        _ => ?,
     }
 }

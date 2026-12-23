@@ -1,0 +1,160 @@
+namespace server
+
+/// What the tests here need from the machine to reach Postgres, with the request log thrown away.
+priv layer ToPostgres = {
+    std.sys.SystemEnv, std.sys.Net.Live, std.sys.Dns.Live, std.sys.Poll.Live, std.sys.Clock.Live,
+    std.sys.Random.Live, std.sys.TlsRoots.Live, std.sys.Stdio.Null,
+}
+
+/// A database that exists for one test.
+priv struct TestDb {
+    name: str,
+    server_url: str,
+    pool: sql.pg.Pool,
+}
+
+/// Makes the database on the server `TEST_DATABASE_URL` names. Its user must be allowed to create
+/// databases. Pair with `defer db.drop()`.
+priv fn TestDb.new() -> TestDb needs { std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { BadConfig, DatabaseFailed } {
+    let .Some(server_url) = std.sys.Env.var("TEST_DATABASE_URL") else {
+        fail BadConfig { message: "TEST_DATABASE_URL is not set, such as postgres://app:app@127.0.0.1:5432/app" }
+    }
+    let base = server_url[..std.text.rfind(server_url, "/") ?? 0]
+    let id = std.Uuid.v4() ?? std.Uuid.nil()
+    let name = "test_${id.text().replace("-", "")}"
+    let pool = try {
+        run_on_server(server_url, "CREATE DATABASE $name")?
+        sql.pg.Pool.open_url("$base/$name")?
+    } catch {
+        reason => fail DatabaseFailed { reason }
+    }
+    TestDb { name, server_url, pool }
+}
+
+priv fn TestDb.drop(move db: TestDb) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let TestDb { name, server_url, pool } = move db
+    pool.close()
+    let _ = try run_on_server(server_url, "DROP DATABASE $name")
+}
+
+priv fn run_on_server(url: str, statement: str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { sql.Error } {
+    let pool = sql.pg.Pool.open_url(url)?
+    defer pool.close()
+    provide { sql.pg.Pooled(pool) } { let _ = sql.exec(statement, [])? }
+}
+
+test "a todo can be created, listed, ticked off and deleted" {
+    provide { ToPostgres } {
+        let db = TestDb.new()?
+        defer db.drop()
+        provide { sql.pg.Pooled(db.pool) } {
+                let _ = migrate_database()?
+            assert send(http.TestReq.get("/api/todos")).json<Vec<Todo>>()?.is_empty()
+
+            let made = send(http.TestReq.post("/api/todos").json(NewTodo { title: "  Buy milk  " }))
+            assert made.status == 201
+            let todo = made.json<Todo>()?
+            assert todo.title == "Buy milk"
+            assert !todo.done
+
+            let ticked = send(http.TestReq.patch("/api/todos/${todo.id}").json(UpdateTodo { done: true }))
+            assert ticked.status == 200
+            assert ticked.json<Todo>()?.done
+            assert send(http.TestReq.get("/api/todos")).json<Vec<Todo>>()?[0].done
+
+            assert send(http.TestReq.delete("/api/todos/${todo.id}")).status == 204
+            assert send(http.TestReq.delete("/api/todos/${todo.id}")).status == 404
+            assert send(http.TestReq.get("/api/todos")).json<Vec<Todo>>()?.is_empty()
+        }
+    }
+}
+
+test "todos list in the order they were made, even after an update" {
+    provide { ToPostgres } {
+        let db = TestDb.new()?
+        defer db.drop()
+        provide { sql.pg.Pooled(db.pool) } {
+                let _ = migrate_database()?
+            for title in ["one", "two", "three"] {
+                assert send(http.TestReq.post("/api/todos").json(NewTodo { title: title.clone() })).status == 201
+            }
+            assert send(http.TestReq.patch("/api/todos/1").json(UpdateTodo { done: true })).status == 200
+            let titles = ""
+            for todo in send(http.TestReq.get("/api/todos")).json<Vec<Todo>>()? { titles.push("${todo.title} ") }
+            assert titles == "one two three "
+        }
+    }
+}
+
+test "titles are 1 to 200 characters, counted as characters" {
+    provide { ToPostgres } {
+        let db = TestDb.new()?
+        defer db.drop()
+        provide { sql.pg.Pooled(db.pool) } {
+                let _ = migrate_database()?
+            for title in ["", "   ", std.text.repeat("a", 201)] {
+                let res = send(http.TestReq.post("/api/todos").json(NewTodo { title: title.clone() }))
+                assert res.status == 422
+                assert res.json<ApiError>()?.message == "Title must be 1-200 characters."
+            }
+            // 200 characters, but 400 bytes.
+            let accented = std.text.repeat("é", 200)
+            assert send(http.TestReq.post("/api/todos").json(NewTodo { title: accented })).status == 201
+        }
+    }
+}
+
+test "SQL in a title is stored as text" {
+    provide { ToPostgres } {
+        let db = TestDb.new()?
+        defer db.drop()
+        provide { sql.pg.Pooled(db.pool) } {
+                let _ = migrate_database()?
+            let title = "'); DROP TABLE todos; --"
+            let made = send(http.TestReq.post("/api/todos").json(NewTodo { title: title.clone() }))
+            assert made.json<Todo>()?.title == title
+            assert send(http.TestReq.get("/api/todos")).json<Vec<Todo>>()?.len() == 1
+        }
+    }
+}
+
+test "an ID no todo has is a 404" {
+    provide { ToPostgres } {
+        let db = TestDb.new()?
+        defer db.drop()
+        provide { sql.pg.Pooled(db.pool) } {
+                let _ = migrate_database()?
+            for id in ["1", "0", "-1", "abc", "2147483648", "99999999999999999999999"] {
+                assert send(http.TestReq.patch("/api/todos/$id").json(UpdateTodo { done: true })).status == 404
+                assert send(http.TestReq.delete("/api/todos/$id")).status == 404
+            }
+        }
+    }
+}
+
+test "a body that isn't the expected JSON is refused as JSON" {
+    provide { ToPostgres } {
+        let db = TestDb.new()?
+        defer db.drop()
+        provide { sql.pg.Pooled(db.pool) } {
+                let _ = migrate_database()?
+            for body in ["", "{", "[]", "{\"title\": 5}", "{}"] {
+                let res = send(http.TestReq.post("/api/todos").body_json(body))
+                assert res.status >= 400 && res.status < 500
+                assert !res.json<ApiError>()?.message.is_empty()
+            }
+            assert send(http.TestReq.get("/api/todos")).json<Vec<Todo>>()?.is_empty()
+        }
+    }
+}
+
+test "migrating twice changes nothing" {
+    provide { ToPostgres } {
+        let db = TestDb.new()?
+        defer db.drop()
+        provide { sql.pg.Pooled(db.pool) } {
+                assert migrate_database()? == 1
+                assert migrate_database()? == 0
+            }
+    }
+}

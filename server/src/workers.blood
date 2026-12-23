@@ -1,0 +1,19 @@
+namespace server
+
+/// How many requests can wait on the database at once. Keep it at or below the connection pool's
+/// size (10), or workers queue for connections.
+pub const WORKERS: u64 = 8
+
+/// Runs one `Worker` route on a worker thread, through the same `Edge` and `Api` as every other
+/// request. Workers share the connection pool.
+pub layer ApiWorker(pool: sql.pg.Pool, format: LogFormat): http.WorkerHandler
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio }
+{
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        provide { sql.pg.Pooled(pool) } {
+            provide { Api(format) } {
+                provide { Edge(format) } { .Reply(http.App.handle(mut req)) }
+            }
+        }
+    }
+}

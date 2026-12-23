@@ -2,7 +2,7 @@ namespace server
 
 /// Starts the server and runs it until Ctrl-C or a container stop, then lets open requests finish.
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         try {
             run()?
             0
@@ -15,33 +15,74 @@ pub fn main() -> u8 {
                 std.sys.Stdio.eprintln("server failed: $path: $kind")
                 1
             },
-            http.RouteConflict.Duplicate { .. } | http.RouteConflict.AmbiguousParam { .. }
-                | http.RouteConflict.AmbiguousAffix { .. } | http.RouteConflict.DuplicateRouteId { .. }
-                | http.RouteConflict.InvalidPattern { .. } | http.RouteConflict.BacktrackLimitExceeded { .. } => {
-                std.sys.Stdio.eprintln("server failed: an API route is invalid or clashes with another")
+            DatabaseFailed { reason } => {
+                std.sys.Stdio.eprintln("server failed: could not prepare the database ($reason). Check that Postgres is running and DATABASE_URL is right")
+                1
+            },
+            http.WorkerLimitExceeded { limit, .. } => {
+                std.sys.Stdio.eprintln("server failed: this machine allows $limit worker threads, and the server needs $WORKERS")
+                1
+            },
+            ServeFailed { message } => {
+                std.sys.Stdio.eprintln("server failed: $message")
                 1
             },
         }
     }
 }
 
-priv fn run() needs { std.sys.Host } fails { BadConfig, std.sys.IoError, http.RouteConflict } {
+/// The server stopped on its own instead of by a signal.
+priv struct ServeFailed {
+    message: str,
+}
+
+priv fn run() needs { std.sys.Host, std.tasks.Tasks } fails { BadConfig, std.sys.IoError, DatabaseFailed, http.WorkerLimitExceeded, ServeFailed } {
     let config = Config.from_env()?
     let site = Site.load(config.static_dir)?
     let pages = site.len()
 
-    let listener = http.listen_on(config.addr, config.port)?
-    defer { std.sys.Net.close(move listener) ?? () }
+    let db = sql.pg.Pool.open(config.database) catch { reason => fail DatabaseFailed { reason } }
+    defer db.close()
+    provide { sql.pg.Pooled(db) } {
+        let ran = migrate_database()?
+        if ran > 0 { std.sys.Stdio.eprintln("ran $ran database migrations") }
+    }
+
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
+    let workers = http.WorkerPool.new(http.WorkerConfig { workers: WORKERS })?
+    defer workers.release()
+    let (server, handle) = http.BoundServer.bind(http.ServerConfig { addr: config.addr, port: config.port })?
+    defer handle.release()
 
     std.sys.Stdio.eprintln("listening on port ${config.port}, serving $pages static files from ${config.static_dir}")
     let format = config.log_format
-    provide { Api } {
-        provide { SiteApp(move site) } {
-            provide { Edge(format) } {
-                http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+    provide { http.SseHub.None, ApiWorker(db, format) } {
+        scope {
+            let running = fork { workers.run() }
+            defer workers.close()
+            let fault: str = provide { sql.pg.Pooled(db) } {
+                provide { Api(format) } {
+                    provide { SiteApp(move site) } {
+                        provide { Edge(format) } {
+                            provide { http.Ticker.None, http.PipeLane.None, http.Exchange.FromApp, http.WorkerLane.FromPool(workers) } {
+                                try {
+                                    server.run_on_signals(signals)?
+                                    ""
+                                } catch {
+                                    std.sys.IoError { path, kind, .. } => "$path: $kind",
+                                    http.RouteConflict.Duplicate { .. } | http.RouteConflict.AmbiguousParam { .. }
+                                        | http.RouteConflict.AmbiguousAffix { .. } | http.RouteConflict.DuplicateRouteId { .. }
+                                        | http.RouteConflict.InvalidPattern { .. } | http.RouteConflict.BacktrackLimitExceeded { .. } => "an API route is invalid or clashes with another",
+                                }
+                            }
+                        }
+                    }
+                }
             }
+            workers.close()
+            running.join_ok()
+            if !fault.is_empty() { fail ServeFailed { message: fault } }
         }
     }
     std.sys.Stdio.eprintln("stopped")
