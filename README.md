@@ -1,16 +1,24 @@
 # Blood + Solid starter
 
+[![CI](https://github.com/benzend/blood-solid-starter/actions/workflows/ci.yml/badge.svg)](https://github.com/benzend/blood-solid-starter/actions/workflows/ci.yml)
+
 A web app template with a [Blood](https://github.com/anomalyco/blood) server and a SolidJS frontend.
 
 ![The todo page: a test tube part filled with blood, and a list with the finished todos painted out in red](docs/page.png)
 
 > **Not for production.** Blood is early pre-alpha: updates break code, and its cryptography is unaudited.
 
-It's a working todo app with accounts: sign up, add a todo, tick it off, and a drop falls into the vial. See [the plan](docs/plan.md) for what comes next.
+It's a working todo app with accounts: sign up, add a todo, tick it off, and a drop falls into the vial.
 
 ## Run it
 
-You need Blood 0.0.19, Node 24, pnpm, Postgres and, on macOS, Xcode Command Line Tools.
+With only Docker, this builds and runs everything on http://localhost:3000:
+
+```sh
+docker compose --profile app up --build
+```
+
+To work on it, you need Blood 0.0.19, Node 24, pnpm, Postgres and, on macOS, Xcode Command Line Tools.
 
 ```sh
 make setup
@@ -30,6 +38,14 @@ The server creates and updates its tables when it starts. Each database test mak
 | `PORT` | `3000` | |
 | `STATIC_DIR` | `../web/dist` | The built frontend. Read once at startup |
 | `LOG_FORMAT` | `text` | `json` writes one JSON object per line |
+
+## Docker and CI
+
+`Dockerfile` builds one image with the server and the page, with no shell or package manager, and it doesn't run as root. Give it a `DATABASE_URL`, and an `APP_URL` if people reach it over https. CI builds it for x86-64; it should build on 64-bit ARM too, but that hasn't been tried. `server health` is its health check.
+
+CI (`.github/workflows/ci.yml`) runs on every pull request and on `main`. It tests both halves, then builds the image, starts it with Postgres, and signs up and saves a todo with `scripts/smoke-test.sh`.
+
+To move to a new Blood version, change it in `server/package.blood` and in `scripts/install-blood.sh`, with its checksums.
 
 ## API
 

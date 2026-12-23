@@ -6,7 +6,7 @@
 - [x] **2. Todos on Postgres.** List, add, tick off and delete, with migrations, worker threads and tests on a real database.
 - [x] **3. Solid frontend, with its own look.** A page on the API, with TypeScript types written by the server. It works on a phone, by keyboard and with reduced motion.
 - [x] **4. Accounts.** Sign up, log in, log out, and todos that belong to a user. Demo only: the password hashing is unaudited.
-- [ ] **5. Docker and CI.** Done when one image serves the app and CI runs every test.
+- [x] **5. Docker and CI.** One image serves the app, and CI runs every test and tries the image.
 
 ## Design direction
 
@@ -28,4 +28,5 @@ Inspired by [blood-lang.org](https://blood-lang.org/), without copying its logo,
 - **Login attempts are counted in Postgres**, so the limit covers every worker thread and survives a restart.
 - **Database routes run on worker threads.** Blood's server is a single thread, so one slow query would stop every request.
 - **The database is checked before each query.** It costs a round trip, and without it requests fail after Postgres restarts.
+- **CI checks the Blood download against a checksum in this repo**, so a changed release file fails the build.
 - **Pinned to Blood 0.0.19.** Upgrade on purpose, not by accident.
