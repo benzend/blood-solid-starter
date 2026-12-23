@@ -1,7 +1,7 @@
 namespace server
 
 /// The body of every API error, as the frontend expects it.
-@derive(std.Json, Eq, Show)
+@derive(std.Json, Eq, Show, server.Ts)
 pub struct ApiError {
     pub message: str,
 }

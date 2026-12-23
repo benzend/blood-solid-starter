@@ -2,6 +2,9 @@
 
 ## 2026-12-22
 
+- The page: a Solid todo app with its own design. Ticking a todo off paints it out and drops blood into a vial, and deleting one splatters.
+- The page's TypeScript types are written from the server's structs with `make types`, and a test catches any mismatch.
+- A `Makefile` for both halves.
 - Todos API on Postgres: list, add, tick off and delete. The server now needs `DATABASE_URL`, and creates its tables when it starts.
 - Database routes run on worker threads, so a slow query doesn't hold up pages or the health check.
 - `compose.yaml` runs Postgres for development.

@@ -7,4 +7,9 @@
 - Only `shareable` services reach a worker thread. `sql.Db` isn't one, so `ApiWorker` takes the connection pool instead.
 - Write queries as `sql"... $value"` literals, which bind values as parameters. Add migrations to the end of the list in `db.blood`, and never edit one that has shipped.
 - Tests get no live services by default. Name each one, as `ToPostgres` does in `todos_tests.blood`.
+- A struct the page sends or reads needs `@derive(server.Ts)` and a line in `typescript_types` (`types.blood`). Then run `make types`, which rewrites `web/src/types.ts`. Don't edit that file by hand.
+- In `web/`, after an edit: `pnpm test`, `pnpm lint`, `pnpm typecheck`. The server reads `web/dist` once at startup, so rebuild and restart to see a change there.
+- The page's Content-Security-Policy allows no inline styles or scripts and no outside requests. Set changing styles through Solid's `style={{ }}` object, never a string.
+- In CSS, don't put a percentage `font-stretch` in the same rule as `font`. The build merges them into something browsers reject.
+- Run `blood test`, `check` and `lint` one after another. At the same time, one cancels the other ("superseded").
 - What's next is in `docs/plan.md`. Record changes in `CHANGELOG.md`.

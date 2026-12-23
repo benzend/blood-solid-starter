@@ -2,30 +2,29 @@
 
 A web app template with a [Blood](https://github.com/anomalyco/blood) server and a SolidJS frontend.
 
+![The todo page: a test tube part filled with blood, and a list with the finished todos painted out in red](docs/page.png)
+
 > **For fun, not production.** Blood is early pre-alpha: updates break code, and its cryptography is unaudited.
 
-So far this is the server and its todos API. There is no page yet. See [the plan](docs/plan.md) for what comes next.
+It's a working todo app: tick one off, and a drop falls into the vial. See [the plan](docs/plan.md) for what comes next.
 
 ## Run it
 
-You need Blood 0.0.19, Postgres and, on macOS, Xcode Command Line Tools.
-
-`docker compose up -d` starts a Postgres that fits the commands below. To use your own, change the URLs.
+You need Blood 0.0.19, Node 24, pnpm, Postgres and, on macOS, Xcode Command Line Tools.
 
 ```sh
-cd server
-export DATABASE_URL=postgres://app:app@127.0.0.1:5432/app
-export TEST_DATABASE_URL=$DATABASE_URL
-blood test
-blood run          # http://localhost:3000/api/todos
-blood build -o server
+make setup
+make db       # Postgres in Docker. Or set DATABASE_URL to your own
+make dev      # http://localhost:5173, with hot reload
 ```
 
-The server creates and updates its tables when it starts. Each database test makes its own temporary database and drops it afterwards, so the `TEST_DATABASE_URL` user must be allowed to create databases.
+`make start` builds everything and runs the finished app on http://localhost:3000. `make test` and `make check` cover both halves, and `make` lists the rest.
+
+The server creates and updates its tables when it starts. Each database test makes its own temporary database and drops it afterwards, so the `TEST_DATABASE_URL` user (by default the same as `DATABASE_URL`) must be allowed to create databases.
 
 | Variable | Default | |
 |---|---|---|
-| `DATABASE_URL` | none, required | |
+| `DATABASE_URL` | none, required | `make` fills in the one from `compose.yaml` |
 | `HOST` | `127.0.0.1` | `0.0.0.0` to accept outside connections, as in a container |
 | `PORT` | `3000` | |
 | `STATIC_DIR` | `../web/dist` | The built frontend. Read once at startup |
@@ -54,6 +53,12 @@ Each request passes through three layers, wired in `main.blood`:
 Routes that use the database run on 8 worker threads (`workers.blood`), through the same `Edge` and `Api`. Pages and the health check stay on the main thread, so a slow query doesn't hold them up.
 
 `todos.blood` has the todo routes, `db.blood` the migrations and `config.blood` the settings. The tests run requests through all three layers without opening a socket.
+
+## The page
+
+It's plain Solid and one stylesheet, in `web/src`: `Todos.tsx` is the page, `Vial.tsx` the test tube and `lib/blood.ts` the drops and splatter. The design takes its mood from [blood-lang.org](https://blood-lang.org/). It works by keyboard and on a phone, and the animation turns off for people who ask for reduced motion.
+
+`web/src/types.ts` is written by the server from its structs (`make types`). A server test fails when the two don't match.
 
 ## Know before you build on it
 

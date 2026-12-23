@@ -1,0 +1,301 @@
+/* Named for what's in the tube: the dark is clotted, the text is plasma, the paint is blood. */
+:root {
+  --clot: #120506;
+  --plasma: #f2e6c4;
+  --serum: #b09a86;
+  --blood: #b01022;
+  --fresh: #ff5a5f;
+  --stroke: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 40' preserveAspectRatio='none'%3E%3Cpath fill='%23b01022' d='M3 12.9L15 11.9L31 14.9L46 11.4L62 14.2L77 13.2L92 11.3L108 14.0L123 11.2L138 13.6L154 11.4L169 11.5L185 13.5L200 16.0L215 11.7L231 12.3L246 14.8L262 16.7L277 14.5L292 13.4L308 16.9L323 11.3L338 16.2L354 12.7L369 11.9L385 11.7L400 12.9L396 28.9L385 25.1L369 27.5L354 27.8L338 26.2L323 27.3L308 24.4L292 24.4L277 25.2L262 28.1L246 26.6L231 25.9L215 27.5L200 26.7L185 25.8L169 28.8L154 28.2L138 25.5L123 27.4L108 27.2L92 29.3L77 28.4L62 25.7L46 29.9L31 24.7L15 26.5L0 28.5Z'/%3E%3C/svg%3E");
+  --block: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 40' preserveAspectRatio='none'%3E%3Cpath fill='%23b01022' d='M3 1.3L15 2.9L31 0.8L46 3.8L62 4.3L77 3.4L92 4.8L108 2.1L123 3.9L138 3.5L154 3.4L169 2.8L185 4.6L200 5.1L215 2.9L231 3.8L246 0.9L262 4.0L277 3.7L292 5.4L308 4.5L323 2.0L338 2.5L354 3.8L369 0.7L385 2.8L400 1.4L396 35.2L385 34.9L369 38.3L354 35.2L338 35.8L323 36.5L308 38.8L292 35.0L277 36.8L262 37.2L246 38.8L231 38.5L215 38.7L200 35.9L185 36.6L169 36.3L154 38.8L138 39.2L123 35.3L108 35.4L92 35.7L77 35.7L62 36.9L46 37.4L31 35.9L15 34.6L0 36.6Z'/%3E%3C/svg%3E");
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+body {
+  background: var(--clot);
+  color: var(--plasma);
+  font:
+    400 0.9375rem / 1.7 "Martian Mono Variable",
+    ui-monospace,
+    monospace;
+}
+
+/* Kept out of the rule above: the build would fold it into `font`, which browsers then reject. */
+:is(main, input, button) {
+  font-stretch: 87.5%;
+}
+
+main {
+  display: grid;
+  grid-template: "vial header" auto "vial sheet" 1fr / 9rem minmax(0, 1fr);
+  column-gap: clamp(2rem, 7vw, 6rem);
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: clamp(1.5rem, 9vh, 6rem) 1.5rem 4rem;
+}
+
+header {
+  grid-area: header;
+}
+
+h1 {
+  font-size: clamp(2.5rem, 8.5vw, 6rem);
+  font-weight: 800;
+  font-stretch: condensed;
+  line-height: 1;
+  letter-spacing: -0.05em;
+  word-spacing: -0.25em;
+}
+
+.count {
+  min-height: 1.6em;
+  margin-top: 0.75rem;
+  color: var(--serum);
+}
+
+.sheet {
+  grid-area: sheet;
+  margin-top: 2.5rem;
+}
+
+/* The vial */
+
+.vial {
+  grid-area: vial;
+  position: sticky;
+  top: 2rem;
+  align-self: start;
+  width: 100%;
+  max-height: calc(100vh - 4rem);
+  overflow: visible;
+}
+
+.glass,
+.mark,
+.shine {
+  fill: none;
+  stroke: var(--plasma);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.lip {
+  stroke-width: 7;
+}
+
+.mark {
+  stroke-width: 2;
+}
+
+.shine {
+  opacity: 0.18;
+  stroke-width: 5;
+}
+
+/* The level waits for the drop to land. */
+.liquid {
+  transition: transform 700ms cubic-bezier(0.3, 1.5, 0.5, 1) 520ms;
+}
+
+.wave {
+  fill: var(--blood);
+}
+
+.back {
+  fill: #7a0c19;
+}
+
+.spill {
+  fill: var(--blood);
+  clip-path: inset(0 0 100% 0);
+  transition: clip-path 300ms;
+}
+
+.spill.full {
+  clip-path: inset(0);
+  transition: clip-path 1400ms cubic-bezier(0.5, 0, 0.3, 1) 1100ms;
+}
+
+.drop {
+  position: fixed;
+  z-index: 1;
+  width: 24px;
+  height: 24px;
+  fill: #d4142a;
+  pointer-events: none;
+}
+
+/* Adding */
+
+form {
+  display: flex;
+  gap: 1rem;
+}
+
+form input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.6rem 0;
+  border: 0;
+  border-bottom: 3px solid var(--serum);
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 1rem; /* Any smaller and iPhones zoom in when it's tapped. */
+}
+
+form input::placeholder {
+  color: var(--serum);
+  opacity: 1;
+}
+
+form input:focus {
+  border-color: var(--plasma);
+  outline: none;
+}
+
+.paint {
+  padding: 0.6rem 1.5rem;
+  border: 0;
+  background: var(--block) center / 100% 100% no-repeat;
+  color: var(--plasma);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.paint:hover {
+  filter: brightness(1.2);
+}
+
+.paint:active {
+  transform: scale(0.96);
+}
+
+/* Stays in view, because the todo that failed can be far down the list. */
+[role="alert"] {
+  position: sticky;
+  top: 0;
+  padding: 0.5rem 0;
+  background: var(--clot);
+  margin-top: 1rem;
+  color: var(--fresh);
+}
+
+.empty {
+  max-width: 34rem;
+  margin-top: 2rem;
+  color: var(--serum);
+}
+
+.empty .paint {
+  margin-top: 1.5rem;
+}
+
+/* The list */
+
+ul {
+  margin-top: 1.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+li {
+  display: flex;
+  align-items: start;
+  gap: 1rem;
+}
+
+label {
+  display: flex;
+  flex: 1;
+  gap: 1rem;
+  min-width: 0;
+  padding: 0.7rem 0;
+  cursor: pointer;
+}
+
+.title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.struck {
+  padding: 0 0.3em;
+  margin-left: -0.3em;
+  background: var(--stroke) left center / 0% 100% no-repeat;
+  transition: background-size 420ms cubic-bezier(0.6, 0, 0.2, 1);
+}
+
+.struck.done {
+  background-size: 100% 100%;
+}
+
+/* A drop to fill in, not a square to tick. */
+input[type="checkbox"] {
+  appearance: none;
+  flex: none;
+  width: 1.5rem;
+  height: 1.6rem;
+  border-radius: 4px;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 25'%3E%3Cpath fill='none' stroke='%23f2e6c4' stroke-width='2' stroke-linejoin='round' d='M12 2C9 7 4.5 11 4.5 15.7a7.5 7.5 0 0 0 15 0C19.5 11 15 7 12 2Z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  cursor: pointer;
+}
+
+input[type="checkbox"]:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 25'%3E%3Cpath fill='%23d4142a' stroke='%23f2e6c4' stroke-width='2' stroke-linejoin='round' d='M12 2C9 7 4.5 11 4.5 15.7a7.5 7.5 0 0 0 15 0C19.5 11 15 7 12 2Z'/%3E%3C/svg%3E");
+}
+
+.delete {
+  padding: 0.7rem 0.25rem;
+  border: 0;
+  background: none;
+  color: var(--serum);
+  font: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.6rem;
+  cursor: pointer;
+}
+
+.delete:hover {
+  color: var(--fresh);
+}
+
+:is(button, input[type="checkbox"]):focus-visible {
+  outline: 3px solid var(--plasma);
+  outline-offset: 3px;
+}
+
+@media (max-width: 40rem) {
+  main {
+    grid-template: "header vial" auto "sheet sheet" auto / minmax(0, 1fr) 4rem;
+    padding: 1.5rem 1.25rem 3rem;
+  }
+
+  .vial {
+    position: static;
+    height: 13rem;
+  }
+
+  header {
+    align-self: end;
+  }
+
+  .sheet {
+    margin-top: 2rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    /* biome-ignore lint/complexity/noImportantStyles: it has to beat every transition above. */
+    transition: none !important;
+  }
+}
