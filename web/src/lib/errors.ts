@@ -14,6 +14,11 @@ export class ApiRequestError extends Error {
   }
 }
 
+/** Whether the server refused a request because nobody is logged in. */
+export function isLoggedOut(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.status === 401;
+}
+
 /** Report an unexpected error. 4xx responses are the user's input, not bugs, so they're skipped. */
 export function reportError(error: unknown, context?: Record<string, unknown>) {
   if (error instanceof ApiRequestError && error.status < 500) return;

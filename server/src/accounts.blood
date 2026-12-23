@@ -1,0 +1,99 @@
+/// Email and password accounts: sign up, log in, log out.
+namespace server
+
+/// Someone with an account, as the API returns them. The password hash never leaves the database.
+@derive(sql.Row, std.Json, Eq, Show, server.Ts)
+pub struct User {
+    pub id: i32,
+    pub email: str,
+}
+
+/// The body of `POST /api/auth/signup` and `/login`. It has no `Show`, so it can't be logged.
+@derive(std.Json, server.Ts)
+pub struct Credentials {
+    pub email: str,
+    pub password: str,
+}
+
+@derive(sql.Row)
+priv struct Account {
+    id: i32,
+    email: str,
+    password_hash: str,
+}
+
+@derive(Copy, sql.Row)
+priv struct Attempts {
+    count: i32,
+}
+
+priv const PASSWORD_MIN: u64 = 8
+priv const PASSWORD_MAX: u64 = 128
+/// Wrong passwords allowed per email in 15 minutes.
+priv const MAX_ATTEMPTS: i32 = 10
+
+/// This tells the caller whether an email has an account. Hiding that needs email verification.
+pub fn sign_up(req: http.Request, secure: bool) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, http.Answered, SecretFailed } {
+    let input = req.json<Credentials>()?
+    let .Some(email) = clean_email(input.email) else {
+        return api_error(422, "Enter a valid email address.")
+    }
+    let length = char_count(input.password)
+    if length < PASSWORD_MIN || length > PASSWORD_MAX {
+        return api_error(422, "Password must be 8-128 characters.")
+    }
+    let hash = hash_password(input.password)?
+    match sql"INSERT INTO users (email, password_hash) VALUES ($email, $hash) ON CONFLICT (email) DO NOTHING RETURNING id, email".returning_opt<User>()? {
+        .Some(user) => start_session(user, secure, http.Response.json(201, user))?,
+        .None => api_error(409, "An account with this email already exists."),
+    }
+}
+
+pub fn log_in(req: http.Request, secure: bool) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, http.Answered, SecretFailed } {
+    let input = req.json<Credentials>()?
+    // Nobody can have signed up with these, so there is nothing to look up.
+    let .Some(email) = clean_email(input.email) else { return wrong_credentials() }
+    if char_count(input.password) > PASSWORD_MAX { return wrong_credentials() }
+
+    // Counted before the password is checked, so guesses sent all at once count too.
+    let _ = sql"DELETE FROM login_attempts WHERE at < now() - interval '15 minutes'".exec()?
+    let _ = sql"INSERT INTO login_attempts (email) VALUES ($email)".exec()?
+    let recent = sql"SELECT count(*)::int AS count FROM login_attempts WHERE email = $email".query_one<Attempts>()?
+    if recent.count > MAX_ATTEMPTS {
+        return api_error(429, "Too many attempts. Try again in 15 minutes.")
+    }
+
+    let found = sql"SELECT id, email, password_hash FROM users WHERE email = $email".query_opt<Account>()?
+    let stored: Option<str> = match found {
+        .Some(account) => .Some(account.password_hash.clone()),
+        .None => .None,
+    }
+    let matches = password_matches(input.password, stored)?
+    let .Some(account) = found else { return wrong_credentials() }
+    if !matches { return wrong_credentials() }
+
+    let _ = sql"DELETE FROM login_attempts WHERE email = $email".exec()?
+    let user = User { id: account.id, email: account.email.clone() }
+    start_session(user, secure, http.Response.json(200, user))?
+}
+
+/// One answer for an unknown email and a wrong password, so it doesn't reveal which it was.
+priv fn wrong_credentials() -> http.Response { api_error(401, "Wrong email or password.") }
+
+/// The email as it's stored, or `None` when it can't be one.
+priv fn clean_email(raw: str) -> Option<str> {
+    let email = std.text.lower(raw.trim())
+    if email.len() > 254 { return .None }
+    for i in 0..email.len() {
+        if email.byte(i) <= ' ' || email.byte(i) == 127 { return .None }
+    }
+    let parts = std.text.split(email, "@")
+    if parts.len() != 2 || parts[0].is_empty() || !parts[1].contains(".") { return .None }
+    .Some(email)
+}
+
+pub fn char_count(text: str) -> u64 {
+    let count: u64 = 0
+    for _ in text.chars() { count += 1 }
+    count
+}

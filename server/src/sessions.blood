@@ -1,0 +1,62 @@
+/// Logged-in sessions. The browser holds a random token in a cookie JavaScript can't read. The
+/// database holds only the token's SHA-256, so a leaked copy can't be used to log in.
+namespace server
+
+/// How long a session lasts after the app was last opened (see `me`). The SQL below repeats it.
+priv const SESSION_DAYS: u64 = 30
+
+/// Starts a session and returns `res` with its cookie.
+pub fn start_session(user: User, secure: bool, move res: http.Response) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, SecretFailed } {
+    let token = std.text.to_hex(random_bytes(32)?)
+    let hash = token_hash(token)
+    let user_id = user.id
+    let _ = sql"DELETE FROM sessions WHERE expires_at < now()".exec()?
+    let _ = sql"INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($hash, $user_id, now() + interval '30 days')".exec()?
+    with_session_cookie(move res, secure, token, SESSION_DAYS * 24 * 60 * 60)
+}
+
+/// Gives the caller's session another 30 days, in the database and in the browser.
+pub fn extend_session(req: http.Request, secure: bool, move res: http.Response) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let .Some(token) = session_token(req, secure) else { return res }
+    let hash = token_hash(token)
+    let _ = sql"UPDATE sessions SET expires_at = now() + interval '30 days' WHERE token_hash = $hash".exec()?
+    with_session_cookie(move res, secure, token, SESSION_DAYS * 24 * 60 * 60)
+}
+
+/// Ends the caller's session, if there is one, and clears the cookie.
+pub fn end_session(req: http.Request, secure: bool) -> http.Response needs { sql.Db } fails { sql.Error } {
+    if session_token(req, secure) is .Some(token) {
+        let hash = token_hash(token)
+        let _ = sql"DELETE FROM sessions WHERE token_hash = $hash".exec()?
+    }
+    with_session_cookie(http.Response.status(204), secure, "", 0)
+}
+
+/// Who sent the request, when it carries a session that hasn't expired.
+pub fn current_user(req: http.Request, secure: bool) -> Option<User> needs { sql.Db } fails { sql.Error } {
+    let .Some(token) = session_token(req, secure) else { return .None }
+    let hash = token_hash(token)
+    sql"SELECT u.id, u.email FROM sessions s JOIN users u ON u.id = s.user_id
+        WHERE s.token_hash = $hash AND s.expires_at > now()".query_opt<User>()?
+}
+
+priv fn token_hash(token: str) -> str { std.text.to_hex(std.crypto.sha256(token).to_vec()) }
+
+/// Over https the `__Host-` prefix also stops subdomains from setting the cookie.
+priv fn cookie_name(secure: bool) -> str { if secure { "__Host-session" } else { "session" } }
+
+priv fn session_token(req: http.Request, secure: bool) -> Option<str> {
+    let .Some(header) = req.header("Cookie") else { return .None }
+    let .Some(token) = http.Cookie.get(header, cookie_name(secure)) else { return .None }
+    if token.is_empty() { .None } else { .Some(token) }
+}
+
+/// `SameSite=Lax` stops other sites from sending the cookie with anything but a plain link here.
+priv fn with_session_cookie(move res: http.Response, secure: bool, token: str, max_age: u64) -> http.Response {
+    let options = http.CookieOptions { secure, max_age: .Some(max_age) }
+    match http.Cookie.format(cookie_name(secure), token, options) {
+        .Some(cookie) => res.with_header("Set-Cookie", cookie),
+        // Only a token with characters no cookie allows, which a session never has.
+        .None => res,
+    }
+}

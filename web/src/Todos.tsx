@@ -2,17 +2,24 @@ import { createSignal, For, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { api } from "./lib/api";
 import { dripInto, splatter } from "./lib/blood";
-import { reportError, userMessage } from "./lib/errors";
-import type { Todo } from "./types";
+import { isLoggedOut, reportError, userMessage } from "./lib/errors";
+import NoPulse from "./NoPulse";
+import type { Todo, User } from "./types";
 import Vial from "./Vial";
 
-export default function Todos() {
+export default function Todos(props: {
+  user: User;
+  focus: boolean;
+  onLogOut: () => void;
+  onExpired: () => void;
+}) {
   // A store, so ticking a todo changes its row in place: the paint animates and focus stays put.
   const [todos, setTodos] = createStore<Todo[]>([]);
   const [state, setState] = createSignal<"loading" | "ready" | "failed">("loading");
   const [title, setTitle] = createSignal("");
   const [error, setError] = createSignal<string | null>(null);
-  const busy = new Set<number | "new">();
+  const busy = new Set<number | "new" | "logout">();
+  let heading!: HTMLHeadingElement;
   let input!: HTMLInputElement;
   let list: HTMLUListElement | undefined;
   let mouth!: SVGElement;
@@ -29,13 +36,14 @@ export default function Todos() {
   };
 
   /** Runs one change at a time per todo, and shows what went wrong. */
-  const run = async (key: number | "new", action: () => Promise<void>) => {
+  const run = async (key: number | "new" | "logout", action: () => Promise<void>) => {
     if (busy.has(key)) return;
     busy.add(key);
     setError(null);
     try {
       await action();
     } catch (err) {
+      if (isLoggedOut(err)) return props.onExpired();
       setError(userMessage(err));
       reportError(err);
     } finally {
@@ -49,11 +57,21 @@ export default function Todos() {
       setTodos(await api.listTodos());
       setState("ready");
     } catch (err) {
+      if (isLoggedOut(err)) return props.onExpired();
       setState("failed");
       reportError(err);
     }
   };
-  onMount(load);
+  onMount(() => {
+    load();
+    if (props.focus) heading.focus();
+  });
+
+  const logOut = () =>
+    run("logout", async () => {
+      await api.logOut();
+      props.onLogOut();
+    });
 
   const add = (event: SubmitEvent) => {
     event.preventDefault();
@@ -92,12 +110,22 @@ export default function Todos() {
   return (
     <main>
       <header>
-        <h1>{headline()}</h1>
-        <p class="count" role="status">
-          <Show when={todos.length > 0}>
-            {done()} of {todos.length} done
-          </Show>
-        </p>
+        <h1 ref={heading} tabIndex={-1}>
+          {headline()}
+        </h1>
+        <div class="under">
+          <p class="count" role="status">
+            <Show when={todos.length > 0}>
+              {done()} of {todos.length} done
+            </Show>
+          </p>
+          <p class="who">
+            <span>{props.user.email}</span>
+            <button type="button" class="link" onClick={logOut}>
+              Log out
+            </button>
+          </p>
+        </div>
       </header>
 
       <Vial
@@ -112,18 +140,8 @@ export default function Todos() {
       />
 
       <div class="sheet">
-        <Show
-          when={state() !== "failed"}
-          fallback={
-            <div class="empty">
-              <p>Your todos didn't load. Check that the server and its database are running.</p>
-              <button type="button" class="paint" onClick={load}>
-                Try again
-              </button>
-            </div>
-          }
-        >
-          <form onSubmit={add}>
+        <Show when={state() !== "failed"} fallback={<NoPulse retry={load} />}>
+          <form class="add" onSubmit={add}>
             <input
               ref={input}
               value={title()}

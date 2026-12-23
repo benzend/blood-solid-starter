@@ -1,0 +1,233 @@
+namespace server
+
+priv const PASSWORD: str = "correct horse"
+
+priv fn credentials(email: str, password: str) -> Credentials {
+    Credentials { email: email.clone(), password: password.clone() }
+}
+
+priv fn sign_up_as(email: str, password: str) -> http.TestRes needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    send(http.TestReq.post("/api/auth/signup").json(credentials(email, password)))
+}
+
+priv fn log_in_as(email: str, password: str) -> http.TestRes needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    send(http.TestReq.post("/api/auth/login").json(credentials(email, password)))
+}
+
+/// The `name=value` part of the cookie an answer sets.
+priv fn cookie_of(res: http.TestRes) -> str {
+    let set = res.header("Set-Cookie") ?? ""
+    "${set[..std.text.find(set, ";") ?? set.len()]}"
+}
+
+/// The test couldn't make an account.
+@derive(Copy, Show)
+pub struct NotJoined {
+    pub status: u16,
+}
+
+/// Makes an account and returns its session cookie, for `send_as`.
+pub fn join(email: str) -> str needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { NotJoined } {
+    let res = sign_up_as(email, PASSWORD)
+    if res.status != 201 { fail NotJoined { status: res.status } }
+    cookie_of(res)
+}
+
+/// `send`, logged in with the cookie `join` returned.
+pub fn send_as(cookie: str, move req: http.TestReq) -> http.TestRes needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    send(req.header("Cookie", cookie))
+}
+
+priv fn message(res: http.TestRes) -> str fails { std.Malformed, std.json.Bad } {
+    res.json<ApiError>()?.message.clone()
+}
+
+test "signing up logs you in, and the answer has no password or hash" {
+    provide { ToPostgres } {
+        let db = TestDb.new()?
+        defer db.drop()
+        provide { sql.pg.Pooled(db.pool) } {
+            let _ = migrate_database()?
+            let res = sign_up_as("  Ada@Example.test ", PASSWORD)
+            assert res.status == 201
+            assert res.body_text()? == "{\"id\":1,\"email\":\"ada@example.test\"}"
+            let set = res.header("Set-Cookie") ?? ""
+            for part in ["session=", "HttpOnly", "SameSite=Lax", "Path=/", "Max-Age=2592000"] { assert set.contains(part) }
+
+            let me = send_as(cookie_of(res), http.TestReq.get("/api/auth/me"))
+            assert me.json<User>()?.email == "ada@example.test"
+            assert me.has_header("Set-Cookie")
+            assert me.header("Cache-Control") == .Some("no-store")
+        }
+    }
+}
+
+test "an email can only sign up once, whatever its case" {
+    provide { ToPostgres } {
+        let db = TestDb.new()?
+        defer db.drop()
+        provide { sql.pg.Pooled(db.pool) } {
+            let _ = migrate_database()?
+            assert sign_up_as("ada@example.test", PASSWORD).status == 201
+            let again = sign_up_as("ADA@example.test", "another password")
+            assert again.status == 409
+            assert !again.has_header("Set-Cookie")
+            assert log_in_as("ada@example.test", "another password").status == 401
+        }
+    }
+}
+
+test "bad emails and passwords are refused before they reach the database" {
+    for email in ["", "ada", "@example.test", "ada@nodot", "a@b@example.test", "a da@example.test", "a\0da@example.test"] {
+        let res = quiet(http.TestReq.post("/api/auth/signup").json(credentials(email, PASSWORD)))
+        assert res.status == 422
+        assert message(res)? == "Enter a valid email address."
+    }
+    for password in ["", "1234567", std.text.repeat("a", 129)] {
+        let res = quiet(http.TestReq.post("/api/auth/signup").json(credentials("ada@example.test", password)))
+        assert res.status == 422
+        assert message(res)? == "Password must be 8-128 characters."
+    }
+}
+
+test "a wrong password and an unknown email get the same answer" {
+    provide { ToPostgres } {
+        let db = TestDb.new()?
+        defer db.drop()
+        provide { sql.pg.Pooled(db.pool) } {
+            let _ = migrate_database()?
+            let _ = join("ada@example.test")?
+            assert log_in_as("Ada@example.test", PASSWORD).status == 200
+            let wrong = log_in_as("ada@example.test", "Correct horse")
+            let unknown = log_in_as("bob@example.test", PASSWORD)
+            assert wrong.status == 401 && unknown.status == 401
+            assert wrong.body == unknown.body
+            assert !wrong.has_header("Set-Cookie") && !unknown.has_header("Set-Cookie")
+        }
+    }
+}
+
+test "guessing stops after ten tries, for that email only" {
+    provide { ToPostgres } {
+        let db = TestDb.new()?
+        defer db.drop()
+        provide { sql.pg.Pooled(db.pool) } {
+            let _ = migrate_database()?
+            let _ = join("ada@example.test")?
+            let _ = join("bob@example.test")?
+            for _ in 0..10 { assert log_in_as("ada@example.test", "wrong password").status == 401 }
+            assert log_in_as("ada@example.test", PASSWORD).status == 429
+            assert log_in_as("bob@example.test", PASSWORD).status == 200
+
+            let _ = sql"UPDATE login_attempts SET at = now() - interval '16 minutes'".exec()?
+            assert log_in_as("ada@example.test", PASSWORD).status == 200
+        }
+    }
+}
+
+test "logging out ends the session on the server too" {
+    provide { ToPostgres } {
+        let db = TestDb.new()?
+        defer db.drop()
+        provide { sql.pg.Pooled(db.pool) } {
+            let _ = migrate_database()?
+            let laptop = join("ada@example.test")?
+            let phone = cookie_of(log_in_as("ada@example.test", PASSWORD))
+            assert laptop != phone
+
+            let out = send_as(laptop, http.TestReq.post("/api/auth/logout"))
+            assert out.status == 204
+            assert (out.header("Set-Cookie") ?? "").contains("Max-Age=0")
+            assert send_as(laptop, http.TestReq.get("/api/todos")).status == 401
+            assert send_as(phone, http.TestReq.get("/api/todos")).status == 200
+            assert send(http.TestReq.post("/api/auth/logout")).status == 204
+        }
+    }
+}
+
+test "an expired or made-up session is refused, and opening the app extends a real one" {
+    provide { ToPostgres } {
+        let db = TestDb.new()?
+        defer db.drop()
+        provide { sql.pg.Pooled(db.pool) } {
+            let _ = migrate_database()?
+            let me = join("ada@example.test")?
+            let _ = sql"UPDATE sessions SET expires_at = now() + interval '1 day'".exec()?
+            assert send_as(me, http.TestReq.get("/api/auth/me")).status == 200
+            assert sql"UPDATE sessions SET expires_at = now() - interval '1 second' WHERE expires_at > now() + interval '29 days'".exec()? == 1
+            assert send_as(me, http.TestReq.get("/api/auth/me")).status == 401
+            for cookie in ["session=", "session=nope", "session=' OR 1=1 --", "other=1"] {
+                assert send_as(cookie, http.TestReq.get("/api/auth/me")).status == 401
+            }
+        }
+    }
+}
+
+test "every todo route needs a login" {
+    // No cookie means no lookup, so this passes only if the database is never reached.
+    for req in [
+        http.TestReq.get("/api/auth/me"), http.TestReq.get("/api/todos"),
+        http.TestReq.post("/api/todos").json(NewTodo { title: "x" }),
+        http.TestReq.patch("/api/todos/1").json(UpdateTodo { done: true }), http.TestReq.delete("/api/todos/1"),
+    ] {
+        let res = quiet(req)
+        assert res.status == 401
+        assert message(res)? == "Log in to continue."
+    }
+}
+
+test "nobody can see, change or delete someone else's todos" {
+    provide { ToPostgres } {
+        let db = TestDb.new()?
+        defer db.drop()
+        provide { sql.pg.Pooled(db.pool) } {
+            let _ = migrate_database()?
+            let ada = join("ada@example.test")?
+            let bob = join("bob@example.test")?
+            assert send_as(ada, http.TestReq.post("/api/todos").json(NewTodo { title: "Ada's" })).status == 201
+
+            assert send_as(bob, http.TestReq.get("/api/todos")).json<Vec<Todo>>()?.is_empty()
+            assert send_as(bob, http.TestReq.patch("/api/todos/1").json(UpdateTodo { done: true })).status == 404
+            assert send_as(bob, http.TestReq.delete("/api/todos/1")).status == 404
+            let hers = send_as(ada, http.TestReq.get("/api/todos")).json<Vec<Todo>>()?
+            assert hers.len() == 1 && !hers[0].done
+        }
+    }
+}
+
+test "over https the session cookie is Secure and tied to this host" {
+    provide { ToPostgres } {
+        let db = TestDb.new()?
+        defer db.drop()
+        provide { sql.pg.Pooled(db.pool) } {
+            let _ = migrate_database()?
+            provide { Api(LogFormat.Json, true) } {
+                let res = http.call_req(http.TestReq.post("/api/auth/signup").json(credentials("ada@example.test", PASSWORD)))
+                let set = res.header("Set-Cookie") ?? ""
+                assert set.starts_with("__Host-session=")
+                assert set.contains("; Secure")
+                assert http.call_req(http.TestReq.get("/api/auth/me").header("Cookie", cookie_of(res))).status == 200
+                let plain = cookie_of(res).replace("__Host-", "")
+                assert http.call_req(http.TestReq.get("/api/auth/me").header("Cookie", plain)).status == 401
+            }
+        }
+    }
+}
+
+test "the stored hash is salted Argon2id, and only the right password matches it" {
+    provide { std.sys.Random.Live } {
+        let one = hash_password(PASSWORD)?
+        assert one.starts_with("$$argon2id$$v=19$$m=19456,t=2,p=1$$")
+        assert one != hash_password(PASSWORD)?
+        assert password_matches(PASSWORD, .Some(one.clone()))?
+        assert !password_matches("correct horsf", .Some(one))?
+        assert !password_matches(PASSWORD, .None)?
+    }
+}
+
+test "hashes from the standard argon2 tool work, with other settings too" {
+    // echo -n "correct horse" | argon2 0123456789abcdef -id -t 3 -k 8192 -p 2 -l 32 -e
+    let made = "$$argon2id$$v=19$$m=8192,t=3,p=2$$MDEyMzQ1Njc4OWFiY2RlZg$$Ncg56G3Uf2+IyzOvdG/t608Th38rwUYqUnRKQ04l0uw"
+    assert password_matches(PASSWORD, .Some(made.clone()))?
+    assert !password_matches("wrong", .Some(made))?
+}

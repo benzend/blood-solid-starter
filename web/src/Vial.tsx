@@ -4,12 +4,12 @@ const TOP = 24;
 const BOTTOM = 390;
 const MAX_MARKS = 24;
 
-/** A test tube with one mark per todo, filled to the number done. */
+/** A test tube with `total` marks, filled to `done`. */
 export default function Vial(props: {
   done: number;
   total: number;
-  mouth: (el: SVGElement) => void;
-  surface: (el: SVGElement) => void;
+  mouth?: (el: SVGElement) => void;
+  surface?: (el: SVGElement) => void;
 }) {
   const share = () => (props.total === 0 ? 0 : props.done / props.total);
   // A little is always left in the bottom, so an empty vial still reads as one.

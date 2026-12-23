@@ -2,7 +2,7 @@ namespace server
 
 /// Every change to the database, oldest first. Startup runs the ones a database hasn't had.
 /// Add to the end. Never edit one that has shipped: its checksum is stored and must still match.
-priv const MIGRATIONS: [sql.Migration; 1] = [
+priv const MIGRATIONS: [sql.Migration; 2] = [
     sql.Migration {
         version: 1,
         name: "create todos",
@@ -12,6 +12,34 @@ priv const MIGRATIONS: [sql.Migration; 1] = [
             done       BOOLEAN     NOT NULL DEFAULT false,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )",
+    },
+    sql.Migration {
+        version: 2,
+        name: "create users and sessions",
+        // NOT VALID: new todos need an owner. Ones from before accounts keep none, and nobody sees them.
+        up: "CREATE TABLE users (
+            id            INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            email         TEXT        NOT NULL UNIQUE,
+            password_hash TEXT        NOT NULL,
+            created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE sessions (
+            token_hash TEXT        PRIMARY KEY,
+            user_id    INTEGER     NOT NULL REFERENCES users ON DELETE CASCADE,
+            expires_at TIMESTAMPTZ NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX ON sessions (user_id);
+        CREATE INDEX ON sessions (expires_at);
+        CREATE TABLE login_attempts (
+            email TEXT        NOT NULL,
+            at    TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX ON login_attempts (email);
+        CREATE INDEX ON login_attempts (at);
+        ALTER TABLE todos ADD COLUMN user_id INTEGER REFERENCES users ON DELETE CASCADE;
+        ALTER TABLE todos ADD CONSTRAINT todos_have_an_owner CHECK (user_id IS NOT NULL) NOT VALID;
+        CREATE INDEX ON todos (user_id)",
     },
 ]
 

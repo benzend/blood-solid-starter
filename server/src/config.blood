@@ -18,11 +18,13 @@ pub struct Config {
     pub addr: u32,
     pub port: u16,
     pub static_dir: str,
+    /// Whether people reach the app over https, which session cookies then require.
+    pub secure: bool,
     pub log_format: LogFormat,
     pub database: sql.pg.PoolConfig,
 }
 
-/// `DATABASE_URL` (required), `HOST` (`127.0.0.1`, or `0.0.0.0` in a container), `PORT` (3000), `STATIC_DIR` (`../web/dist`)
+/// `DATABASE_URL` (required), `APP_URL` (`http://localhost:3000`), `HOST` (`127.0.0.1`, or `0.0.0.0` in a container), `PORT` (3000), `STATIC_DIR` (`../web/dist`)
 /// and `LOG_FORMAT` (`text` or `json`).
 pub fn Config.from_env() -> Config needs { std.sys.Env } fails { BadConfig } {
     let host = std.sys.Env.var("HOST") ?? "127.0.0.1"
@@ -42,6 +44,11 @@ pub fn Config.from_env() -> Config needs { std.sys.Env } fails { BadConfig } {
         "json" => .Json,
         _ => fail BadConfig { message: "LOG_FORMAT must be text or json, got $format_text" },
     }
+    let app_url = std.sys.Env.var("APP_URL") ?? "http://localhost:3000"
+    let secure = app_url.starts_with("https://")
+    if !secure && !app_url.starts_with("http://") {
+        fail BadConfig { message: "APP_URL must start with http:// or https://, got $app_url" }
+    }
     let .Some(url) = std.sys.Env.var("DATABASE_URL") else {
         fail BadConfig { message: "DATABASE_URL is not set, such as postgres://user:password@127.0.0.1:5432/app" }
     }
@@ -56,6 +63,7 @@ pub fn Config.from_env() -> Config needs { std.sys.Env } fails { BadConfig } {
         addr,
         port: port.to_u16(),
         static_dir: std.sys.Env.var("STATIC_DIR") ?? "../web/dist",
+        secure,
         log_format,
         database: pool,
     }

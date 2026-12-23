@@ -6,7 +6,8 @@
 - Give any route that can wait, such as on the database, the `.Worker {}` plan in `api.blood`. Every other route runs on the main thread, where waiting stops the whole server.
 - Only `shareable` services reach a worker thread. `sql.Db` isn't one, so `ApiWorker` takes the connection pool instead.
 - Write queries as `sql"... $value"` literals, which bind values as parameters. Add migrations to the end of the list in `db.blood`, and never edit one that has shipped.
-- Tests get no live services by default. Name each one, as `ToPostgres` does in `todos_tests.blood`.
+- A new API route goes in the logged-in list in `answer` (`api.blood`) unless it's meant to be public. Every query on someone's data names their `user_id`.
+- Tests get no live services by default. Name each one, as `ToPostgres` does in `todos_tests.blood`. `join` makes an account and `send_as` sends a request as that person.
 - A struct the page sends or reads needs `@derive(server.Ts)` and a line in `typescript_types` (`types.blood`). Then run `make types`, which rewrites `web/src/types.ts`. Don't edit that file by hand.
 - In `web/`, after an edit: `pnpm test`, `pnpm lint`, `pnpm typecheck`. The server reads `web/dist` once at startup, so rebuild and restart to see a change there.
 - The page's Content-Security-Policy allows no inline styles or scripts and no outside requests. Set changing styles through Solid's `style={{ }}` object, never a string.
