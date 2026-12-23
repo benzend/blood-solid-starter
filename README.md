@@ -81,7 +81,7 @@ Routes that use the database run on 8 worker threads (`workers.blood`), through 
 
 ## The page
 
-It's plain Solid and one stylesheet, in `web/src`: `App.tsx` picks the screen, `Auth.tsx` is sign up and log in, `Todos.tsx` the list, `Vial.tsx` the test tube and `lib/blood.ts` the drops and splatter. The design takes its mood from [blood-lang.org](https://blood-lang.org/). It works by keyboard and on a phone, and the animation turns off for people who ask for reduced motion.
+It's plain Solid 2 and one stylesheet, in `web/src`: `App.tsx` picks the screen, `Auth.tsx` is sign up and log in, `Todos.tsx` the list, `Vial.tsx` the test tube and `lib/blood.ts` the drops and splatter. The design takes its mood from [blood-lang.org](https://blood-lang.org/). It works by keyboard and on a phone, and the animation turns off for people who ask for reduced motion.
 
 `web/src/types.ts` is written by the server from its structs (`make types`). A server test fails when the two don't match.
 

@@ -11,6 +11,8 @@
 - Tests get no live services by default. Name each one, as `ToPostgres` does in `todos_tests.blood`. `join` makes an account and `send_as` sends a request as that person.
 - A struct the page sends or reads needs `@derive(server.Ts)` and a line in `typescript_types` (`types.blood`). Then run `make types`, which rewrites `web/src/types.ts`. Don't edit that file by hand.
 - In `web/`, after an edit: `pnpm test`, `pnpm lint`, `pnpm typecheck`. The server reads `web/dist` once at startup, so rebuild and restart to see a change there.
+- The page is on Solid 2, which differs from 1.x and from React: read `web/node_modules/solid-js/CHEATSHEET.md` first. A value you set reads back as the old one until Solid settles, so call `flush()` before relying on it or on the updated page.
+- `vite-plugin-solid` and `@solidjs/testing-library` are pinned to prereleases, the only versions for Solid 2. Move to the finished ones when they're out.
 - The page's Content-Security-Policy allows no inline styles or scripts and no outside requests. Set changing styles through Solid's `style={{ }}` object, never a string.
 - In CSS, don't put a percentage `font-stretch` in the same rule as `font`. The build merges them into something browsers reject.
 - Run `blood test`, `check` and `lint` one after another. At the same time, one cancels the other ("superseded").

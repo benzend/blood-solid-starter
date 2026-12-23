@@ -42,8 +42,7 @@ export default function Vial(props: {
       <path class="shine" d="M36 40V330" />
       <For each={marks()}>{(y) => <path class="mark" d={`M96 ${y}h-14`} />}</For>
       <path
-        class="spill"
-        classList={{ full: props.total > 0 && props.done === props.total }}
+        class={["spill", { full: props.total > 0 && props.done === props.total }]}
         d="M68 10C71 3 108 2 113 8c3 4 1 12 0 20l-1 60a5.5 5.5 0 1 1-10 0l1-58c0-8-6-8-7-2l-1 22a4 4 0 1 1-8 0l1-26c-1-8-16-6-20-14Z"
       />
     </svg>

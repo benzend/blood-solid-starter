@@ -1,4 +1,4 @@
-import { createSignal, Match, onMount, Show, Switch } from "solid-js";
+import { createSignal, Match, onSettled, Show, Switch } from "solid-js";
 import Auth from "./Auth";
 import { api } from "./lib/api";
 import { isLoggedOut, reportError } from "./lib/errors";
@@ -25,7 +25,9 @@ export default function App() {
       reportError(err);
     }
   };
-  onMount(load);
+  onSettled(() => {
+    load();
+  });
 
   const show = (next: User | null, why: string | null = null) => {
     setMoved(true);

@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- The page moved to Solid 2. Its script grew from 11 to 28 KB compressed.
 - `make bench` compares this server's speed with the Rust template's.
 - A Docker image for the whole app, and CI that runs every test and tries the image.
 - `server health` checks a running server.
