@@ -206,3 +206,11 @@ test "a database failure is logged, and the caller gets no details" {
         assert std.sys.Stdio.CaptureControl.stderr_text()?.contains("database error: ")
     }
 }
+
+test "the frontend's TypeScript types match the server's structs" {
+    provide { std.sys.SystemFs } {
+        // When this fails, run `make types`.
+        let written = std.sys.Fs.read("../web/src/types.ts")?
+        assert std.bytes.to_str(written)? == typescript_types()
+    }
+}

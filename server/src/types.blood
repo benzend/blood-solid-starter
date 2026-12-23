@@ -1,0 +1,51 @@
+/// Writes the API's TypeScript types, so the frontend can't drift from the server.
+namespace server
+
+/// A struct with a matching TypeScript type. Derive it on every body the frontend sends or reads,
+/// and add the struct to `typescript_types`.
+@deriver(server.derive_ts)
+pub trait Ts {
+    /// The type's declaration, such as `export type NewTodo = { title: string };`.
+    fn ts() -> str
+}
+
+@budget(max_steps: 500000)
+pub fn derive_ts(s: std.meta.Schema) -> std.meta.DerivePlan {
+    let info = std.meta.def_info(s, s.target)
+    let fields = match info.shape {
+        std.meta.DefShape.Struct { fields, .. } => fields
+        _ => return std.meta.DerivePlan.Refuse { field: "", reason: "server.Ts can only be derived for a struct" }
+    }
+    let text = "export type ${info.name} = {"
+    for i in 0..fields.len() {
+        let f = fields[i]
+        let kind = match s.types[f.ty.id] {
+            std.meta.TyNode.Str => "string"
+            std.meta.TyNode.Bool => "boolean"
+            std.meta.TyNode.Scalar { kind: std.meta.Scalar.U64 | std.meta.Scalar.I64 } => ""
+            std.meta.TyNode.Scalar { .. } => "number"
+            _ => ""
+        }
+        if kind.is_empty() {
+            return std.meta.DerivePlan.Refuse {
+                field: f.name.clone(),
+                reason: "server.Ts knows str, bool and numbers up to 32 bits; add the type in types.blood (JavaScript rounds large 64-bit numbers)",
+            }
+        }
+        text.push(if i == 0 { " " } else { "; " })
+        text.push("${f.name}: $kind")
+    }
+    text.push(" };\n")
+    let b = std.meta.builder(s)
+    let body = std.meta.str_lit(mut b, text)
+    std.meta.emit(b, [std.meta.ImplFn { name: "ts", overflow: std.meta.OverflowMode.Default, body }])
+}
+
+/// The whole of `web/src/types.ts`.
+pub fn typescript_types() -> str {
+    "// Written by the server from its Blood structs. To update: `make types`.\n\n"
+        .concat(Todo.ts())
+        .concat(NewTodo.ts())
+        .concat(UpdateTodo.ts())
+        .concat(ApiError.ts())
+}

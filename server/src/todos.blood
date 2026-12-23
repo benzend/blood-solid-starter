@@ -1,7 +1,7 @@
 namespace server
 
 /// One todo, as the database stores it and the API returns it.
-@derive(sql.Row, std.Json, Eq, Show)
+@derive(sql.Row, std.Json, Eq, Show, server.Ts)
 pub struct Todo {
     pub id: i32,
     pub title: str,
@@ -9,13 +9,13 @@ pub struct Todo {
 }
 
 /// The body of `POST /api/todos`.
-@derive(std.Json, Eq, Show)
+@derive(std.Json, Eq, Show, server.Ts)
 pub struct NewTodo {
     pub title: str,
 }
 
 /// The body of `PATCH /api/todos/{id}`.
-@derive(Copy, std.Json, Eq, Show)
+@derive(Copy, std.Json, Eq, Show, server.Ts)
 pub struct UpdateTodo {
     pub done: bool,
 }
