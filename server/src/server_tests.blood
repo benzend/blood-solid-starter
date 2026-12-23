@@ -16,7 +16,7 @@ priv fn test_site() -> Site {
 /// Runs one request through the whole stack, as the real server wires it, except that `Worker`
 /// routes run in place instead of on a worker thread.
 pub fn send(req: http.TestReq) -> http.TestRes needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
-    provide { Api(LogFormat.Json) } {
+    provide { Api(LogFormat.Json, false) } {
         provide { SiteApp(test_site()) } {
             provide { Edge(LogFormat.Json) } { http.call_req(req) }
         }
@@ -36,7 +36,7 @@ pub layer BrokenDb: sql.Db {
 }
 
 /// `send`, with a fixed clock, no database and the log thrown away.
-priv fn quiet(req: http.TestReq) -> http.TestRes {
+pub fn quiet(req: http.TestReq) -> http.TestRes {
     provide { BrokenDb, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.Stdio.Null } { send(req) }
 }
 
@@ -191,6 +191,12 @@ test "settings have defaults and reject bad values" {
         assert config.port == 3000
         assert config.addr == http.LOOPBACK
         assert config.log_format == .Text
+        assert !config.secure
+        std.sys.Env.TestControl.set("APP_URL", "https://app.test")
+        assert Config.from_env()?.secure
+        std.sys.Env.TestControl.set("APP_URL", "app.test")
+        assert (try Config.from_env()).is_err()
+        std.sys.Env.TestControl.set("APP_URL", "http://localhost:3000")
         for bad in ["0", "65536", "abc", ""] {
             std.sys.Env.TestControl.set("PORT", bad)
             assert (try Config.from_env()).is_err()
@@ -200,7 +206,7 @@ test "settings have defaults and reject bad values" {
 
 test "a database failure is logged, and the caller gets no details" {
     provide { BrokenDb, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.Stdio.Capture } {
-        let res = send(http.TestReq.get("/api/todos"))
+        let res = send(http.TestReq.get("/api/todos").header("Cookie", "session=any"))
         assert res.status == 500
         assert res.json<ApiError>()?.message == "Something went wrong."
         assert std.sys.Stdio.CaptureControl.stderr_text()?.contains("database error: ")

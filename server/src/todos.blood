@@ -24,36 +24,43 @@ priv const TITLE_MAX: u64 = 200
 
 // `$x` inside a `sql"..."` literal is sent as a bound parameter, never pasted into the SQL.
 
-pub fn list_todos() -> http.Response needs { sql.Db } fails { sql.Error } {
-    let todos = sql"SELECT id, title, done FROM todos ORDER BY id".query_as<Todo>()?
+// Every query names the owner, so someone else's todo looks the same as one that doesn't exist.
+
+pub fn list_todos(user: User) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let owner = user.id
+    let todos = sql"SELECT id, title, done FROM todos WHERE user_id = $owner ORDER BY id".query_as<Todo>()?
     http.Response.json(200, todos)
 }
 
-pub fn create_todo(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+pub fn create_todo(req: http.Request, user: User) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
     let input = req.json<NewTodo>()?
     let title = input.title.trim()
-    let length: u64 = 0
-    for _ in title.chars() { length += 1 }
+    let length = char_count(title)
     if length == 0 || length > TITLE_MAX {
         return api_error(422, "Title must be 1-200 characters.")
     }
-    let todo = sql"INSERT INTO todos (title) VALUES ($title) RETURNING id, title, done".returning_one<Todo>()?
+    // Postgres text can't hold a zero byte.
+    if title.contains("\0") { return api_error(422, "Title has a character that can't be saved.") }
+    let owner = user.id
+    let todo = sql"INSERT INTO todos (title, user_id) VALUES ($title, $owner) RETURNING id, title, done".returning_one<Todo>()?
     http.Response.json(201, todo)
 }
 
-pub fn update_todo(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+pub fn update_todo(req: http.Request, user: User) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
     let .Some(id) = todo_id(req) else { return not_found() }
     let input = req.json<UpdateTodo>()?
     let done = input.done
-    match sql"UPDATE todos SET done = $done WHERE id = $id RETURNING id, title, done".returning_opt<Todo>()? {
+    let owner = user.id
+    match sql"UPDATE todos SET done = $done WHERE id = $id AND user_id = $owner RETURNING id, title, done".returning_opt<Todo>()? {
         .Some(todo) => http.Response.json(200, todo),
         .None => not_found(),
     }
 }
 
-pub fn delete_todo(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error } {
+pub fn delete_todo(req: http.Request, user: User) -> http.Response needs { sql.Db } fails { sql.Error } {
     let .Some(id) = todo_id(req) else { return not_found() }
-    let removed = sql"DELETE FROM todos WHERE id = $id".exec()?
+    let owner = user.id
+    let removed = sql"DELETE FROM todos WHERE id = $id AND user_id = $owner".exec()?
     if removed == 0 { not_found() } else { http.Response.status(204) }
 }
 

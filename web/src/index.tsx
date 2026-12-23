@@ -1,6 +1,6 @@
 import { render } from "solid-js/web";
+import App from "./App";
 import { reportError } from "./lib/errors";
-import Todos from "./Todos";
 import "@fontsource-variable/martian-mono/standard.css";
 import "./index.css";
 
@@ -11,4 +11,4 @@ window.addEventListener("unhandledrejection", (event) => reportError(event.reaso
 const root = document.getElementById("root");
 if (!root) throw new Error("#root element not found");
 
-render(() => <Todos />, root);
+render(() => <App />, root);

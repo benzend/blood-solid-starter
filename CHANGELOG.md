@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-23
+
+- Accounts: sign up, log in and log out. Everyone has their own todos.
+- Passwords are hashed with Argon2id, sessions last 30 days, and guessing stops after 10 tries.
+- Fixed: a zero byte in a todo title gave a 500. It's now a 422.
+
 ## 2026-12-22
 
 - The page: a Solid todo app with its own design. Ticking a todo off paints it out and drops blood into a vial, and deleting one splatters.

@@ -1,5 +1,5 @@
 // The API calls. Their types are written by the server (`make types`), so they can't drift.
-import type { ApiError, NewTodo, Todo, UpdateTodo } from "../types";
+import type { ApiError, Credentials, NewTodo, Todo, UpdateTodo, User } from "../types";
 import { ApiRequestError } from "./errors";
 
 async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
@@ -19,6 +19,10 @@ async function request<T>(path: string, method = "GET", body?: unknown): Promise
 }
 
 export const api = {
+  me: () => request<User>("/auth/me"),
+  signUp: (input: Credentials) => request<User>("/auth/signup", "POST", input),
+  logIn: (input: Credentials) => request<User>("/auth/login", "POST", input),
+  logOut: () => request<void>("/auth/logout", "POST"),
   listTodos: () => request<Todo[]>("/todos"),
   createTodo: (input: NewTodo) => request<Todo>("/todos", "POST", input),
   updateTodo: (id: number, input: UpdateTodo) => request<Todo>(`/todos/${id}`, "PATCH", input),

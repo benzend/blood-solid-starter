@@ -47,5 +47,7 @@ pub fn typescript_types() -> str {
         .concat(Todo.ts())
         .concat(NewTodo.ts())
         .concat(UpdateTodo.ts())
+        .concat(User.ts())
+        .concat(Credentials.ts())
         .concat(ApiError.ts())
 }
