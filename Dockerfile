@@ -13,11 +13,13 @@ RUN pnpm build
 # ---- 2. Build the server ----
 FROM debian:trixie-slim AS server
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates clang curl \
+    && apt-get install -y --no-install-recommends ca-certificates clang curl git \
     && rm -rf /var/lib/apt/lists/*
 COPY scripts/install-blood.sh /tmp/
 RUN /tmp/install-blood.sh /opt/blood
 WORKDIR /app/server
+COPY server/package.blood server/package.lock ./
+RUN /opt/blood/blood pkg fetch
 COPY server/ ./
 # "generic" runs on any 64-bit CPU. By default Blood builds for recent ones only.
 RUN BLOOD_CPU=generic /opt/blood/blood build -o /usr/local/bin/server

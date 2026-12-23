@@ -43,6 +43,7 @@ jobs:
         run: |
           ../scripts/install-blood.sh "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
       # One at a time: run together, they cancel each other.
       - run: blood check
       - run: blood test

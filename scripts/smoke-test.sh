@@ -9,8 +9,10 @@ trap 'rm -f "$jar"' EXIT
 
 # call METHOD PATH [JSON]: prints the answer, and fails on a 4xx or 5xx.
 call() {
-  curl -sS --fail-with-body --max-time 10 -b "$jar" -c "$jar" -X "$1" "$url$2" \
-    ${3:+-H "Content-Type: application/json" --data "$3"}
+  method=$1 path=$2
+  shift 2
+  [ $# -eq 0 ] || set -- -H "Content-Type: application/json" --data "$1"
+  curl -sS --fail-with-body --max-time 10 -b "$jar" -c "$jar" -X "$method" "$@" "$url$path"
 }
 
 expect() {
@@ -23,10 +25,19 @@ expect() {
 page=$(call GET /)
 expect "the page loads" "$page" '<div id="root">'
 script=$(printf '%s' "$page" | sed -n 's/.*src="\(\/assets\/[^"]*\.js\)".*/\1/p')
-expect "its script loads" "$(call GET "$script" | wc -c | awk '$1 > 1000 {print "big"}')" big
-expect "signing up works" "$(call POST /api/auth/signup "{\"email\":\"smoke-$(date +%s)-$$@example.test\",\"password\":\"correct horse\"}")" '"email":"smoke-'
-expect "the session works" "$(call GET /api/auth/me)" '"email":"smoke-'
-expect "a todo is saved" "$(call POST /api/todos '{"title":"Smoke test"}')" '"done":false'
-expect "the list has it" "$(call GET /api/todos)" '"title":"Smoke test"'
+answer=$(call GET "$script")
+expect "its script loads" "$answer" "addEventListener"
+
+email="smoke-$(date +%s)-$$@example.test"
+account=$(printf '{"email":"%s","password":"correct horse"}' "$email")
+answer=$(call POST /api/auth/signup "$account")
+expect "signing up works" "$answer" "$email"
+answer=$(call GET /api/auth/me)
+expect "the session works" "$answer" "$email"
+answer=$(call POST /api/todos '{"title":"Smoke test"}')
+expect "a todo is saved" "$answer" '"done":false'
+answer=$(call GET /api/todos)
+expect "the list has it" "$answer" '"title":"Smoke test"'
 call POST /api/auth/logout
-expect "logging out works" "$(call GET /api/auth/me 2>/dev/null || true)" "Log in to continue."
+answer=$(call GET /api/auth/me 2>/dev/null || true)
+expect "logging out works" "$answer" "Log in to continue."

@@ -101,8 +101,8 @@ priv fn is_healthy(port: u16) -> bool needs { std.sys.Host } {
     let config = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
     provide { http.LiteralLookup, http.ClientFetch(config) } {
         try { http.Client.get("http://127.0.0.1:$port/api/health")?.status == 200 } catch {
-            _ => {
-                std.sys.Stdio.eprintln("no answer on port $port")
+            reason => {
+                std.sys.Stdio.eprintln("no answer on port $port: $reason")
                 false
             },
         }

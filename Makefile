@@ -8,7 +8,8 @@ export TEST_DATABASE_URL ?= $(DATABASE_URL)
 help: ## Show available commands
 	@grep -E '^[a-z-]+:.*## ' Makefile | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-8s %s\n", $$1, $$2}'
 
-setup: ## Install the frontend's packages
+setup: ## Install both halves' packages
+	cd server && blood pkg fetch
 	cd web && pnpm install
 
 db: ## Start Postgres in Docker (skip this if you have your own)
