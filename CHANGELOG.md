@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- `make bench` compares this server's speed with the Rust template's.
 - A Docker image for the whole app, and CI that runs every test and tries the image.
 - `server health` checks a running server.
 - Fixed: a fresh clone on a new machine couldn't build the server. `make setup` now fetches Blood's packages.

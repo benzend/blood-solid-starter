@@ -4,3 +4,4 @@ dist/
 .DS_Store
 /server/server
 .playwright-mcp/
+/bench/build/
