@@ -2,6 +2,9 @@
 
 ## 2026-12-23
 
+- A Docker image for the whole app, and CI that runs every test and tries the image.
+- `server health` checks a running server.
+- Fixed: a fresh clone on a new machine couldn't build the server. `make setup` now fetches Blood's packages.
 - Accounts: sign up, log in and log out. Everyone has their own todos.
 - Passwords are hashed with Argon2id, sessions last 30 days, and guessing stops after 10 tries.
 - Fixed: a zero byte in a todo title gave a 500. It's now a 422.
