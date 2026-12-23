@@ -1,0 +1,66 @@
+namespace server
+
+/// One todo, as the database stores it and the API returns it.
+@derive(sql.Row, std.Json, Eq, Show)
+pub struct Todo {
+    pub id: i32,
+    pub title: str,
+    pub done: bool,
+}
+
+/// The body of `POST /api/todos`.
+@derive(std.Json, Eq, Show)
+pub struct NewTodo {
+    pub title: str,
+}
+
+/// The body of `PATCH /api/todos/{id}`.
+@derive(Copy, std.Json, Eq, Show)
+pub struct UpdateTodo {
+    pub done: bool,
+}
+
+priv const TITLE_MAX: u64 = 200
+
+// `$x` inside a `sql"..."` literal is sent as a bound parameter, never pasted into the SQL.
+
+pub fn list_todos() -> http.Response needs { sql.Db } fails { sql.Error } {
+    let todos = sql"SELECT id, title, done FROM todos ORDER BY id".query_as<Todo>()?
+    http.Response.json(200, todos)
+}
+
+pub fn create_todo(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+    let input = req.json<NewTodo>()?
+    let title = input.title.trim()
+    let length: u64 = 0
+    for _ in title.chars() { length += 1 }
+    if length == 0 || length > TITLE_MAX {
+        return api_error(422, "Title must be 1-200 characters.")
+    }
+    let todo = sql"INSERT INTO todos (title) VALUES ($title) RETURNING id, title, done".returning_one<Todo>()?
+    http.Response.json(201, todo)
+}
+
+pub fn update_todo(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+    let .Some(id) = todo_id(req) else { return not_found() }
+    let input = req.json<UpdateTodo>()?
+    let done = input.done
+    match sql"UPDATE todos SET done = $done WHERE id = $id RETURNING id, title, done".returning_opt<Todo>()? {
+        .Some(todo) => http.Response.json(200, todo),
+        .None => not_found(),
+    }
+}
+
+pub fn delete_todo(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let .Some(id) = todo_id(req) else { return not_found() }
+    let removed = sql"DELETE FROM todos WHERE id = $id".exec()?
+    if removed == 0 { not_found() } else { http.Response.status(204) }
+}
+
+/// The `{id}` in the path, when it is a number a todo could have.
+priv fn todo_id(req: http.Request) -> Option<i64> {
+    let .Some(text) = req.param(0) else { return .None }
+    let id = std.num.parse_u64(text) ?? 0
+    if id == 0 || id > 2_147_483_647 { return .None }
+    .Some(id.to_i64())
+}

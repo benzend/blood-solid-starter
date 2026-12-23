@@ -13,18 +13,31 @@ priv fn test_site() -> Site {
     site
 }
 
-/// Runs one request through the whole stack, as the real server wires it.
-priv fn send(req: http.TestReq) -> http.TestRes needs { std.sys.Clock, std.sys.Random, std.sys.Stdio } {
-    provide { Api } {
+/// Runs one request through the whole stack, as the real server wires it, except that `Worker`
+/// routes run in place instead of on a worker thread.
+pub fn send(req: http.TestReq) -> http.TestRes needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    provide { Api(LogFormat.Json) } {
         provide { SiteApp(test_site()) } {
             provide { Edge(LogFormat.Json) } { http.call_req(req) }
         }
     }
 }
 
-/// `send`, with a fixed clock and the log thrown away.
+/// A database that always fails, for tests that shouldn't reach one.
+pub layer BrokenDb: sql.Db {
+    fn dialect() -> sql.Dialect { .Postgres }
+    fn run(_tx: sql.TxScope, _kind: sql.BatchKind, _s: str, _params: [sql.Val], _stmt_id: u64) -> sql.BatchOut fails { sql.Error } { fail sql.Error.Connection }
+    fn run_batch(_tx: sql.TxScope, _ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } { fail sql.Error.Connection }
+    fn exec_script(_s: str) fails { sql.Error } { fail sql.Error.Connection }
+    fn begin(_mode: sql.TxMode) -> u64 fails { sql.Error } { fail sql.Error.Connection }
+    fn commit(_tx_id: u64) fails { sql.Error } { fail sql.Error.Connection }
+    fn rollback(_tx_id: u64) fails { sql.Error } { fail sql.Error.Connection }
+    fn run_savepoint(_tx_id: u64, _op: sql.SavepointOp, _seq: u64) fails { sql.Error } { fail sql.Error.Connection }
+}
+
+/// `send`, with a fixed clock, no database and the log thrown away.
 priv fn quiet(req: http.TestReq) -> http.TestRes {
-    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.Stdio.Null } { send(req) }
+    provide { BrokenDb, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.Stdio.Null } { send(req) }
 }
 
 test "health answers ok" {
@@ -136,7 +149,7 @@ test "a request ID is made, or kept when the caller sends a plain one" {
 }
 
 test "each request logs one line, without its query" {
-    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.Stdio.Capture } {
+    provide { BrokenDb, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.Stdio.Capture } {
         let _ = send(http.TestReq.get("/reset?token=secret").header("X-Request-Id", "abc-123"))
         let log = std.sys.Stdio.CaptureControl.stderr_text()?
         assert log.lines().len() == 1
@@ -170,6 +183,10 @@ test "a missing build folder is an empty site" {
 
 test "settings have defaults and reject bad values" {
     provide { std.sys.Env.Test } {
+        assert (try Config.from_env()).is_err()
+        std.sys.Env.TestControl.set("DATABASE_URL", "mysql://app@127.0.0.1/app")
+        assert (try Config.from_env()).is_err()
+        std.sys.Env.TestControl.set("DATABASE_URL", "postgres://app:app@127.0.0.1:5432/app")
         let config = Config.from_env()?
         assert config.port == 3000
         assert config.addr == http.LOOPBACK
@@ -178,5 +195,14 @@ test "settings have defaults and reject bad values" {
             std.sys.Env.TestControl.set("PORT", bad)
             assert (try Config.from_env()).is_err()
         }
+    }
+}
+
+test "a database failure is logged, and the caller gets no details" {
+    provide { BrokenDb, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.Stdio.Capture } {
+        let res = send(http.TestReq.get("/api/todos"))
+        assert res.status == 500
+        assert res.json<ApiError>()?.message == "Something went wrong."
+        assert std.sys.Stdio.CaptureControl.stderr_text()?.contains("database error: ")
     }
 }

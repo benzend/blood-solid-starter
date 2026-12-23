@@ -93,3 +93,19 @@ priv fn LogLine.render(l: LogLine, format: LogFormat) -> str {
         .Text => "${l.time} ${l.level} ${l.method} ${l.path} ${l.status} ${l.duration_us}us ${l.request_id}",
     }
 }
+
+/// A problem in the log, beside the request lines.
+@derive(std.Json)
+priv struct ErrorLine {
+    time: str,
+    level: str,
+    message: str,
+}
+
+pub fn log_error(format: LogFormat, message: str) needs { std.sys.Clock, std.sys.Stdio } {
+    let line = ErrorLine { time: std.time.format_rfc3339(std.sys.Clock.wall()), level: "error", message: message.clone() }
+    std.sys.Stdio.eprintln(match format {
+        .Json => std.json.encode(line),
+        .Text => "${line.time} error ${line.message}",
+    })
+}

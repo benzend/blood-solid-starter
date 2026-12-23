@@ -1,0 +1,28 @@
+namespace server
+
+/// Every change to the database, oldest first. Startup runs the ones a database hasn't had.
+/// Add to the end. Never edit one that has shipped: its checksum is stored and must still match.
+priv const MIGRATIONS: [sql.Migration; 1] = [
+    sql.Migration {
+        version: 1,
+        name: "create todos",
+        up: "CREATE TABLE todos (
+            id         INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            title      TEXT        NOT NULL CHECK (char_length(title) BETWEEN 1 AND 200),
+            done       BOOLEAN     NOT NULL DEFAULT false,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )",
+    },
+]
+
+/// The database couldn't be reached or updated at startup.
+@derive(Copy)
+pub struct DatabaseFailed {
+    pub reason: sql.Error,
+}
+
+/// Brings the database up to date and returns how many migrations ran. Two servers must not do
+/// this at the same time: Blood's migrator takes no lock.
+pub fn migrate_database() -> u64 needs { sql.Db } fails { DatabaseFailed } {
+    sql.migrate(MIGRATIONS) catch { reason => fail DatabaseFailed { reason } }
+}
