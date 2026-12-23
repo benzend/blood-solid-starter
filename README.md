@@ -40,3 +40,7 @@ Each request passes through three layers, wired in `main.blood`:
 - **Requests are handled one at a time** on a single thread, so a slow handler holds up the rest.
 - **Malformed and oversized requests** (400, 413) are refused before they reach `Edge`, so they aren't logged and don't carry its headers.
 - **TLS:** put a proxy such as Caddy or kamal-proxy in front.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
