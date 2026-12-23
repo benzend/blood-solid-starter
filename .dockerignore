@@ -6,3 +6,4 @@
 server/server
 .playwright-mcp
 docs
+bench

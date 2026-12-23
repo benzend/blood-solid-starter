@@ -47,6 +47,10 @@ CI (`.github/workflows/ci.yml`) runs on every pull request and on `main`. It tes
 
 To move to a new Blood version, change it in `server/package.blood` and in `scripts/install-blood.sh`, with its checksums.
 
+## Speed
+
+`make bench RUST=../rust-solid-starter` races this server against the Rust one it's modelled on, with the same requests, page and Postgres. It needs `cargo`, `psql` and a copy of the Rust template, and takes about two minutes once built. The latest results are in [bench/RESULTS.md](bench/RESULTS.md).
+
 ## API
 
 | Route | Body | Answer |
