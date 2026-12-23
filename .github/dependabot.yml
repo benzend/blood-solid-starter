@@ -1,0 +1,15 @@
+# One grouped update PR a week for each. Docker base images and Blood itself are bumped by hand.
+version: 2
+updates:
+  - package-ecosystem: npm # covers pnpm
+    directory: /web
+    schedule: { interval: weekly }
+    cooldown: { default-days: 1 }
+    groups:
+      npm: { patterns: ["*"] }
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ["*"] }

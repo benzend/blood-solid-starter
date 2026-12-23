@@ -3,7 +3,7 @@ export DATABASE_URL ?= postgres://app:app@127.0.0.1:5432/app
 export TEST_DATABASE_URL ?= $(DATABASE_URL)
 
 .DEFAULT_GOAL := help
-.PHONY: help setup db dev server web types test check build start
+.PHONY: help setup db dev server web types test check build start docker
 
 help: ## Show available commands
 	@grep -E '^[a-z-]+:.*## ' Makefile | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-8s %s\n", $$1, $$2}'
@@ -40,3 +40,6 @@ build: ## Build the page and the server
 
 start: build ## Build, then run the finished app on :3000
 	cd server && ./server
+
+docker: ## Build the image and run the app and Postgres in Docker, on :3000
+	docker compose --profile app up --build

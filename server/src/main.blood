@@ -1,7 +1,8 @@
 namespace server
 
 /// Starts the server and runs it until Ctrl-C or a container stop, then lets open requests finish.
-/// `server types FILE` writes the frontend's TypeScript types instead.
+/// `server types FILE` writes the frontend's TypeScript types instead, and
+/// `server health` asks a running server whether it's up, for containers without curl.
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         try {
@@ -9,6 +10,7 @@ pub fn main() -> u8 {
                 std.sys.write_text(std.sys.Env.arg(1) ?? "../web/src/types.ts", typescript_types())?
                 return 0
             }
+            if std.sys.Env.arg(0) == .Some("health") { return if is_healthy(port_from_env()?) { 0 } else { 1 } }
             run()?
             0
         } catch {
@@ -92,4 +94,17 @@ priv fn run() needs { std.sys.Host, std.tasks.Tasks } fails { BadConfig, std.sys
         }
     }
     std.sys.Stdio.eprintln("stopped")
+}
+
+/// Whether the server on this machine's `port` answers its health check.
+priv fn is_healthy(port: u16) -> bool needs { std.sys.Host } {
+    let config = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+    provide { http.LiteralLookup, http.ClientFetch(config) } {
+        try { http.Client.get("http://127.0.0.1:$port/api/health")?.status == 200 } catch {
+            _ => {
+                std.sys.Stdio.eprintln("no answer on port $port")
+                false
+            },
+        }
+    }
 }
